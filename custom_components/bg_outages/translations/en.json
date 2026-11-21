@@ -42,6 +42,34 @@
       "abort": {
         "reconfigure_successful": "Location updated."
       }
+    },
+    "customer_number": {
+      "entry_type": "Customer number",
+      "initiate_flow": {
+        "user": "Add customer number",
+        "reconfigure": "Reconfigure customer number"
+      },
+      "step": {
+        "user": {
+          "title": "Customer number",
+          "description": "A provider is asked about this number directly, which is exact for its address. The number is sent only to that provider.",
+          "data": {
+            "name": "Name",
+            "provider": "Provider",
+            "number": "Customer number"
+          },
+          "data_description": {
+            "number": "ERM Zapad: the 12-digit client number from the left side of the invoice. A mistyped number cannot be detected; it simply never reports an outage."
+          }
+        }
+      },
+      "error": {
+        "invalid_number": "This is not a valid number for the chosen provider."
+      },
+      "abort": {
+        "already_configured": "This number is already added.",
+        "reconfigure_successful": "Customer number updated."
+      }
     }
   },
   "entity": {

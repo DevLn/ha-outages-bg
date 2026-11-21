@@ -8,9 +8,10 @@ from homeassistant.components.diagnostics import async_redact_data
 from homeassistant.const import CONF_LATITUDE, CONF_LONGITUDE
 from homeassistant.core import HomeAssistant
 
+from .const import CONF_KEYWORDS, CONF_NUMBER
 from .coordinator import BgOutagesConfigEntry
 
-TO_REDACT = {CONF_LATITUDE, CONF_LONGITUDE}
+TO_REDACT = {CONF_LATITUDE, CONF_LONGITUDE, CONF_NUMBER, CONF_KEYWORDS}
 
 
 async def async_get_config_entry_diagnostics(

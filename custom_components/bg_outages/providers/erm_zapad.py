@@ -6,7 +6,16 @@ Undocumented endpoints of https://info.ermzapad.bg/webint/vok/avplan.php:
   POST action=draw&gm_obstina=<code>&lat=0&lon=0
                                  -> JSON {"1": {lat, lon, typedist, begin_event, end_event,
                                     city_name, cities, ceo, points: {"1": {lat, lon}, "cnt"}}}
+  POST itn=<client number>&action=viewitn&user=&lat=0&lon=0
+                                 -> HTML, the outage registered right now for the 12-digit
+                                    client number (planned or unplanned)
+  POST itn=<client number>&action=viewitn_plan&user=&lat=0&lon=0
+                                 -> HTML, planned outages in the next 48 hours (a running
+                                    one is not included)
 Answers are UTF-8 with a BOM and served as text/html even when they are JSON.
+No endpoint tells an unknown client number from a valid one: a mistyped number answers
+"no outage" forever. The per-point variants (viewpod, viewpod_plan with pod=32Z…) are
+not used, because viewpod_plan ignores the point.
 
 The endpoint inventory and the parsers are ported from wildsystems/ws-bg-power-outages
 (MIT, Copyright (c) 2026 wildsystems; see erm_zapad_LICENSE.txt). Matching by the point
@@ -16,6 +25,7 @@ coordinates instead of the place text is new here.
 from __future__ import annotations
 
 from datetime import datetime, timedelta
+import html
 import json
 import logging
 import re
@@ -24,7 +34,15 @@ from typing import TYPE_CHECKING, Any
 from aiohttp import ClientSession, ClientTimeout
 
 from ..areas import name_in
-from ..const import KIND_OUTAGE, KIND_PLANNED, SERVICE_POWER, TIER_HIGH, TIER_LOW, USER_AGENT
+from ..const import (
+    KIND_OUTAGE,
+    KIND_PLANNED,
+    REASON_CUSTOMER_NUMBER,
+    SERVICE_POWER,
+    TIER_HIGH,
+    TIER_LOW,
+    USER_AGENT,
+)
 from ..models import Outage, Point
 from . import SOFIA, ParseError
 
@@ -40,14 +58,28 @@ INTERVAL = timedelta(minutes=30)
 
 # The host has moved before (info.cez.bg, info.electrohold.bg); redirects are followed.
 URL = "https://info.ermzapad.bg/webint/vok/avplan.php"
+CHECK_URL = f"{URL}?BBKING=FYI"
 _TIMEOUT = ClientTimeout(total=40)
 # Municipalities whose outage map is fetched in one poll; each costs a request.
 MAX_MUNICIPALITIES = 3
+# The running outage of a client number is asked for on every poll, the 48-hour plan
+# this often. Together that is 56 requests a day per number.
+PLAN_INTERVAL = timedelta(hours=3)
+
+# The 12-digit number from the left side of the invoice.
+CUSTOMER_NUMBER_RE = re.compile(r"\d{12}")
+POINT_RE = re.compile(r"32Z[0-9A-Z]{13}")
+NO_OUTAGE_RE = re.compile(r"\bняма\s+(?:регистрирано|планирани)", re.I)
 
 MUNICIPALITY_RE = re.compile(
     r"show_obstina\('([A-Z]{3}\d{2})','[A-Z]{3}'\)[^>]*>(?:\s*<[^>]*>)*\s*община\s+([^<]+?)\s*<"
 )
 TIME_RE = re.compile(r"(\d{2}\.\d{2}\.\d{4} \d{2}:\d{2})")
+
+
+def redact(text: str) -> str:
+    """Hide client numbers and metering points in text bound for logs or issues."""
+    return POINT_RE.sub("32Z…", re.sub(r"\b\d{12}\b", "<client number>", text))
 
 
 def _time(text: str) -> datetime:
@@ -125,6 +157,68 @@ def parse_events(body: str) -> list[Outage]:
     return list(outages.values())
 
 
+def parse_client_outages(body: str, subentry_id: str, plan: bool) -> list[Outage]:
+    """A viewitn or viewitn_plan answer -> outages bound to the subentry of the number.
+
+    Seen with an outage (wildsystems, 2026-11-13):
+      <strong>За клиентски номер N, на … има регистрирано прекъсване </strong><ul>
+      <li>точка на измерване - 32Z…</li><ul><li>начало на прекъсването - 13.11.2026 09:15</li>
+      <li>тип на прекъсването - планирано</li>
+      <li>очаквано време за възстановяване - 13.11.2026 17:00</li></ul></ul>
+    A 48-hour answer with outages has not been seen yet; it is read the same way, by its
+    "<label> - <value>" items. An answer with neither items nor a "no outage" sentence
+    raises ParseError with the text redacted. Metering points are not kept.
+    """
+    windows: list[tuple[datetime, datetime | None, str]] = []
+    start: datetime | None = None
+    end: datetime | None = None
+    kind = KIND_PLANNED
+
+    def flush() -> None:
+        nonlocal start, end, kind
+        if start is not None:
+            windows.append((start, end if end and end > start else None, kind))
+        start, end, kind = None, None, KIND_PLANNED
+
+    text = html.unescape(re.sub(r"<[^>]+>", " ", body))
+    try:
+        for item in re.findall(r"<li>(.*?)</li>", body, re.S):
+            label, _, value = html.unescape(re.sub(r"<[^>]+>", " ", item)).partition(" - ")
+            label = label.strip().lower()
+            if label.startswith("точка на измерване"):
+                flush()
+            elif label.startswith("начало"):
+                flush()
+                if found := TIME_RE.search(value):
+                    start = _time(found.group(1))
+            elif "възстановяване" in label or label.startswith("край"):
+                if found := TIME_RE.search(value):
+                    end = _time(found.group(1))
+            elif label.startswith("тип"):
+                kind = KIND_OUTAGE if "непланирано" in value.lower() else KIND_PLANNED
+        flush()
+    except ValueError as err:
+        raise ParseError(f"unreadable time in client number answer: {err}") from err
+    if not windows and not NO_OUTAGE_RE.search(text):
+        raise ParseError(f"unrecognised client number answer: {redact(text[:300])}")
+    return [
+        Outage(
+            provider=KEY,
+            service=SERVICE,
+            kind=kind,
+            # Stable across polls, so a moved time reads as an update, not a new outage.
+            source_id=f"{'plan' if plan else 'now'}-{subentry_id}-{index}",
+            start=start,
+            end=end,
+            source_url=CHECK_URL,
+            live=not plan,
+            subentry_id=subentry_id,
+            reason=REASON_CUSTOMER_NUMBER,
+        )
+        for index, (start, end, kind) in enumerate(windows)
+    ]
+
+
 async def _request(session: ClientSession, data: dict[str, str] | None = None) -> str:
     """GET the page, or POST a form-encoded action; the BOM is stripped."""
     async with session.request(
@@ -138,7 +232,36 @@ async def _request(session: ClientSession, data: dict[str, str] | None = None) -
         return (await response.read()).decode("utf-8-sig", "replace").strip()
 
 
+async def _client_outages(session: ClientSession, hub: Hub) -> list[Outage]:
+    """Running and planned outages of every configured client number."""
+    cache = hub.coordinators[KEY].cache
+    now = datetime.now(SOFIA)
+    outages: list[Outage] = []
+    for subentry_id, number in hub.customer_numbers(KEY).items():
+        form = {"itn": number, "user": "", "lat": "0", "lon": "0"}
+        running = parse_client_outages(
+            await _request(session, {**form, "action": "viewitn"}), subentry_id, plan=False
+        )
+        fetched, planned = cache.get(("plan", subentry_id), (None, []))
+        if fetched is None or now - fetched >= PLAN_INTERVAL:
+            planned = parse_client_outages(
+                await _request(session, {**form, "action": "viewitn_plan"}),
+                subentry_id,
+                plan=True,
+            )
+            cache["plan", subentry_id] = (now, planned)
+        # A planned outage that has started shows up as the running one.
+        outages += running
+        outages += [o for o in planned if not (running and o.start <= now)]
+    return outages
+
+
 async def async_fetch(session: ClientSession, hub: Hub) -> list[Outage]:
+    """Client number checks, then running outages around the configured locations."""
+    return await _client_outages(session, hub) + await _map_outages(session, hub)
+
+
+async def _map_outages(session: ClientSession, hub: Hub) -> list[Outage]:
     """Running outages in the municipalities around the configured locations."""
     names = {
         name

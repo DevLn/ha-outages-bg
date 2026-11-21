@@ -76,7 +76,19 @@ def district_geojson() -> dict:
     }
 
 
-async def setup_entry(hass: HomeAssistant, east: float = 0, keywords: str = "") -> MockConfigEntry:
+def customer_number(provider: str = "erm_zapad", number: str = "000000000000") -> dict:
+    """A customer number subentry with a dummy number."""
+    return {
+        "subentry_type": "customer_number",
+        "title": "Meter",
+        "unique_id": None,
+        "data": {"provider": provider, "number": number},
+    }
+
+
+async def setup_entry(
+    hass: HomeAssistant, east: float = 0, keywords: str = "", extra: tuple[dict, ...] = ()
+) -> MockConfigEntry:
     """An entry with one fixed location that many metres east of the test point."""
     lon, lat = at(east, 0)
     entry = MockConfigEntry(
@@ -94,7 +106,8 @@ async def setup_entry(hass: HomeAssistant, east: float = 0, keywords: str = "") 
                     "radius_low": 500,
                     "keywords": keywords,
                 },
-            }
+            },
+            *extra,
         ],
     )
     entry.add_to_hass(hass)

@@ -3,11 +3,14 @@
 DOMAIN = "bg_outages"
 
 SUBENTRY_LOCATION = "location"
+SUBENTRY_CUSTOMER = "customer_number"
 
 CONF_TRACK_HOME = "track_home"
 CONF_RADIUS_HIGH = "radius_high"
 CONF_RADIUS_LOW = "radius_low"
 CONF_KEYWORDS = "keywords"
+CONF_PROVIDER = "provider"
+CONF_NUMBER = "number"
 
 # Starting values; tune per location after the first real outages.
 DEFAULT_RADIUS_HIGH = 50
@@ -29,6 +32,7 @@ TIER_LOW = "low"
 REASON_INSIDE_AREA = "inside_area"
 REASON_NEAR_AREA = "near_area"
 REASON_NEAR_POINT = "near_point"
+REASON_CUSTOMER_NUMBER = "customer_number"
 
 # Sent with every provider request so operators can tell who is calling.
 USER_AGENT = "Mozilla/5.0 (Home Assistant bg_outages)"

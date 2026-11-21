@@ -2,6 +2,7 @@
 
 from datetime import datetime
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -25,13 +26,18 @@ def sample(name: str) -> str:
 
 
 class StubHub:
-    """Stands in for the hub: one location with the given names."""
+    """Stands in for the hub: one location with the given names, and client numbers."""
 
-    def __init__(self, **names) -> None:
+    def __init__(self, numbers: dict[str, str] | None = None, **names) -> None:
         self._areas = Areas(**names)
+        self._numbers = numbers or {}
+        self.coordinators = {erm_zapad.KEY: SimpleNamespace(cache={})}
 
     async def async_areas(self) -> dict[str, Areas]:
         return {"loc": self._areas}
+
+    def customer_numbers(self, provider: str) -> dict[str, str]:
+        return self._numbers
 
 
 def test_municipalities_on_the_page() -> None:

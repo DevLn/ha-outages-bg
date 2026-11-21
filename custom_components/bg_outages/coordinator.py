@@ -8,6 +8,7 @@ import hashlib
 import logging
 import random
 from types import ModuleType
+from typing import Any
 
 import aiohttp
 
@@ -25,12 +26,17 @@ from . import areas
 from .areas import Areas
 from .const import (
     CONF_KEYWORDS,
+    CONF_NUMBER,
+    CONF_PROVIDER,
     CONF_RADIUS_HIGH,
     CONF_RADIUS_LOW,
     CONF_TRACK_HOME,
     DOMAIN,
     STALE_AFTER_HOURS,
+    SUBENTRY_CUSTOMER,
     SUBENTRY_LOCATION,
+    TIER_HIGH,
+    TIER_LOW,
 )
 from .matching import Location, Match, match
 from .models import Outage
@@ -39,6 +45,7 @@ from .providers import ParseError, erm_zapad, overgas, sofiyska_voda
 _LOGGER = logging.getLogger(__name__)
 
 PROVIDERS: tuple[ModuleType, ...] = (erm_zapad, sofiyska_voda, overgas)
+PROVIDERS_BY_KEY = {p.KEY: p for p in PROVIDERS}
 
 type BgOutagesConfigEntry = ConfigEntry[Hub]
 
@@ -59,6 +66,8 @@ class ProviderCoordinator(DataUpdateCoordinator[list[Outage]]):
         )
         self.provider = provider
         self.hub = hub
+        # Scratch space for the provider between polls (slower schedules, request log).
+        self.cache: dict[Any, Any] = {}
         self.last_success: datetime | None = None
         self._store: Store[dict] = Store(hass, 1, f"{DOMAIN}.{provider.KEY}")
         self._issue_id = f"parser_broken_{provider.KEY}"
@@ -137,6 +146,11 @@ class Hub:
                 data[CONF_RADIUS_HIGH],
                 data[CONF_RADIUS_LOW],
             )
+        # Customer numbers by subentry: (provider key, number).
+        self.customers: dict[str, tuple[str, str]] = {
+            s.subentry_id: (s.data[CONF_PROVIDER], s.data[CONF_NUMBER])
+            for s in entry.get_subentries_of_type(SUBENTRY_CUSTOMER)
+        }
         self._listeners: list[CALLBACK_TYPE] = []
         self._matches: dict[str, list[Match]] = {}
         self._area_store: Store[dict[str, dict[str, list[str]]]] = Store(
@@ -216,9 +230,19 @@ class Hub:
         for update in list(self._listeners):
             update()
 
+    def customer_numbers(self, provider: str) -> dict[str, str]:
+        """Subentry id -> customer number, for one provider."""
+        return {sid: number for sid, (key, number) in self.customers.items() if key == provider}
+
     def services(self, subentry_id: str) -> list[str]:
         """Services a subentry gets entities for."""
+        if subentry_id in self.customers:
+            return [PROVIDERS_BY_KEY[self.customers[subentry_id][0]].SERVICE]
         return list(dict.fromkeys(p.SERVICE for p in PROVIDERS))
+
+    def tiers(self, subentry_id: str) -> tuple[str, ...]:
+        """A customer number is exact, so it has no "nearby" tier."""
+        return (TIER_HIGH,) if subentry_id in self.customers else (TIER_HIGH, TIER_LOW)
 
     def has_data(self, service: str) -> bool:
         """True while a recent enough snapshot exists for the service."""
@@ -231,13 +255,18 @@ class Hub:
     def matches(self, subentry_id: str) -> list[Match]:
         """Every outage matching the subentry, earliest first; ended ones included."""
         if subentry_id not in self._matches:
-            location = self.locations[subentry_id]
-            found = [
-                hit
-                for coordinator in self.coordinators.values()
-                for outage in coordinator.data or ()
-                if (hit := match(outage, location))
-            ]
+            location = self.locations.get(subentry_id)
+            found = []
+            for coordinator in self.coordinators.values():
+                for outage in coordinator.data or ():
+                    if outage.subentry_id == subentry_id:
+                        found.append(Match(outage, outage.max_tier, outage.reason, None))
+                    elif (
+                        outage.subentry_id is None
+                        and location
+                        and (hit := match(outage, location))
+                    ):
+                        found.append(hit)
             found.sort(key=lambda m: m.outage.start.timestamp() if m.outage.start else 0)
             self._matches[subentry_id] = found
         return self._matches[subentry_id]

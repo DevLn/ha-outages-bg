@@ -10,7 +10,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.util import dt as dt_util
 
-from .const import TIER_HIGH, TIER_LOW
+from .const import TIER_HIGH
 from .coordinator import BgOutagesConfigEntry, Hub
 from .entity import OutageEntity, match_attributes
 from .matching import Match
@@ -29,7 +29,7 @@ async def async_setup_entry(
             [
                 OutageBinarySensor(hub, subentry, service, tier)
                 for service in hub.services(subentry.subentry_id)
-                for tier in (TIER_HIGH, TIER_LOW)
+                for tier in hub.tiers(subentry.subentry_id)
             ],
             config_subentry_id=subentry.subentry_id,
         )

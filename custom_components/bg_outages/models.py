@@ -34,6 +34,10 @@ class Outage:
     # The source lists only what is running right now, so the record stays active
     # past its estimated end for as long as it is in the snapshot.
     live: bool = False
+    # Set when the record belongs to one subentry (a customer number, an address).
+    # It then matches that subentry at max_tier for the given reason, without geometry.
+    subentry_id: str | None = None
+    reason: str = ""
 
     @property
     def key(self) -> str:
