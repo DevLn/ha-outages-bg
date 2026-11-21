@@ -1,0 +1,45 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "BG Outages",
+        "description": "Alerts for outages and planned works of power, water, gas and internet. A location that follows Home Assistant's home location is added. More locations can be added afterwards."
+      }
+    },
+    "abort": {
+      "single_instance_allowed": "Already configured. Add more locations from the integration page."
+    }
+  },
+  "config_subentries": {
+    "location": {
+      "entry_type": "Location",
+      "initiate_flow": {
+        "user": "Add location",
+        "reconfigure": "Reconfigure location"
+      },
+      "step": {
+        "user": {
+          "title": "Location",
+          "data": {
+            "name": "Name",
+            "track_home": "Follow Home Assistant's home location",
+            "location": "Location",
+            "radius_high": "Radius \"affects us\"",
+            "radius_low": "Radius \"nearby\""
+          },
+          "data_description": {
+            "track_home": "When on, the pin below is ignored and the location moves with Home Assistant's home.",
+            "radius_high": "An outage this close to the location counts as affecting it.",
+            "radius_low": "An outage this close to the location counts as nearby."
+          }
+        }
+      },
+      "error": {
+        "radius_order": "The \"nearby\" radius must not be smaller than the \"affects us\" radius."
+      },
+      "abort": {
+        "reconfigure_successful": "Location updated."
+      }
+    }
+  }
+}

@@ -1,2 +1,5 @@
 # Browser captures from research sessions; may contain credentials
 .playwright-mcp/
+.venv/
+__pycache__/
+.pytest_cache/
