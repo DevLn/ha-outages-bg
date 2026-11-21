@@ -40,7 +40,7 @@ import re
 from typing import TYPE_CHECKING, Any
 import zlib
 
-from aiohttp import ClientSession, ClientTimeout
+from aiohttp import ClientError, ClientSession, ClientTimeout
 
 from ..areas import Areas, name_in, norm
 from ..const import (
@@ -92,6 +92,8 @@ MAX_SCHEDULES = 5
 SCHEDULE_NOTE = "Индикативен график на ниво квартал; засяга само част от адресите."
 # Municipalities whose outage map is fetched in one poll; each costs a request.
 MAX_MUNICIPALITIES = 3
+# Oblast prefix of the municipality codes of Sofia-city, whose "общини" are its districts.
+SOFIA_CITY = "SOF"
 # The running outage of a client number is asked for on every poll, the 48-hour plan
 # this often. Together that is 56 requests a day per number.
 PLAN_INTERVAL = timedelta(hours=3)
@@ -451,34 +453,43 @@ async def async_fetch(session: ClientSession, hub: Hub) -> list[Outage]:
     """Client number checks, running outages around the locations, then the schedules.
 
     The client number checks come first and must succeed. When the budget runs out
-    during the rest, the previous maps and schedules stand in.
+    during the rest, or the page or the area lookup cannot be reached, the previous
+    maps and schedules stand in, so an exact answer is never thrown away with them.
     """
     cache = hub.coordinators[KEY].cache
     outages = await _client_outages(session, hub)
+    # ponytail: a stand-in has no age limit of its own; it lasts until the part is
+    # fetched again. Timestamp the parts if stale maps ever linger.
     for part, fetch in (("map", _map_outages), ("schedule_outages", _schedule_outages)):
         try:
             cache[part] = await fetch(session, hub)
-        except RateLimited as err:
-            _LOGGER.debug("Keeping the previous %s: %s", part, err)
+        except (RateLimited, ClientError, TimeoutError) as err:
+            if not hub.customer_numbers(KEY) and part not in cache:
+                raise
+            _LOGGER.debug("Keeping the previous %s: %r", part, err)
         outages += cache.get(part, [])
     return outages
 
 
 async def _map_outages(session: ClientSession, hub: Hub) -> list[Outage]:
     """Running outages in the municipalities around the configured locations."""
-    names = {
-        name
-        for areas in (await hub.async_areas()).values()
-        for name in (*areas.districts, *areas.keywords)
-    }
-    if not names:
+    areas = (await hub.async_areas()).values()
+    districts = {name for area in areas for name in area.districts}
+    keywords = {name for area in areas for name in area.keywords}
+    if not districts and not keywords:
         # Outside Sofiaplan's polygons and no keywords: nothing says which map to ask for.
         return []
     municipalities = parse_municipalities(await _request(session, hub))
     codes = [
         code
         for code, municipality in municipalities.items()
-        if any(name_in(name, municipality) for name in names)
+        if any(name_in(name, municipality) for name in keywords)
+        # Districts come from Sofiaplan, so they are Sofia's: община Искър near Pleven
+        # (PVN23) is not район Искър (SOF15).
+        or (
+            code.startswith(SOFIA_CITY)
+            and any(name_in(name, municipality) for name in districts)
+        )
     ]
     if len(codes) > MAX_MUNICIPALITIES:
         _LOGGER.debug("Skipping outage maps of %s", codes[MAX_MUNICIPALITIES:])

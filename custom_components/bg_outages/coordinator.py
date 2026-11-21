@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Callable
 from datetime import datetime, timedelta
 import hashlib
@@ -181,6 +182,8 @@ class Hub:
             hass, 1, f"{DOMAIN}.areas"
         )
         self._area_cache: dict[str, dict[str, list[str]]] | None = None
+        # Several providers ask at once on startup; the polygons are downloaded once.
+        self._area_lock = asyncio.Lock()
 
     async def async_areas(self) -> dict[str, Areas]:
         """What sources without geometry call the surroundings of each location.
@@ -189,6 +192,10 @@ class Hub:
         hash of it. A failed download raises, so the caller keeps its previous data and
         the lookup is tried again on the next poll.
         """
+        async with self._area_lock:
+            return await self._async_areas()
+
+    async def _async_areas(self) -> dict[str, Areas]:
         if self._area_cache is None:
             self._area_cache = await self._area_store.async_load() or {}
         session = async_get_clientsession(self.hass)

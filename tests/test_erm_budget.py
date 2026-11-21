@@ -2,6 +2,7 @@
 
 from datetime import datetime, timedelta
 
+from aiohttp import ClientError
 from freezegun.api import FrozenDateTimeFactory
 import pytest
 from pytest_homeassistant_custom_component.common import MockConfigEntry
@@ -15,8 +16,8 @@ from custom_components.bg_outages.const import DOMAIN
 from custom_components.bg_outages.providers import SOFIA, RateLimited, erm_zapad
 
 from .conftest import refresh, setup_entry
-from .test_customer_number import NO_OUTAGE, NO_PLAN, NUMBER
-from .test_erm_zapad import SAMPLES, StubHub, actions, mock_erm
+from .test_customer_number import NO_OUTAGE, NO_PLAN, NUMBER, OUTAGE
+from .test_erm_zapad import SAMPLES, StubHub, actions, mock_erm, sample
 
 
 def test_poll_interval_follows_the_daily_budget() -> None:
@@ -67,13 +68,15 @@ async def test_client_checks_outlast_maps_when_the_budget_runs_low(
     freezer.move_to(datetime(2026, 11, 21, 21, 0, tzinfo=SOFIA))
     mock_erm(
         aioclient_mock,
+        # The recorded page with a made-up Sofia code, so that a district selects the map.
+        page=sample("page_fragment_2026-11-21.html").replace("PVN39", "SOF99"),
         viewitn=NO_OUTAGE,
         viewitn_plan=NO_PLAN,
         draw=(SAMPLES / "draw_PVN39_2026-11-21.json").read_bytes(),
     )
     session = async_get_clientsession(hass)
-    hub = StubHub(numbers={"sub": NUMBER}, keywords=("Кнежа",))
-    hub._areas = hub._areas.__class__(districts=("КНЕЖА",))  # maps only, no schedules
+    # A district without quarters: maps are fetched, schedules are not.
+    hub = StubHub(numbers={"sub": NUMBER}, districts=("КНЕЖА",))
     cache = hub.coordinators[erm_zapad.KEY].cache
 
     assert len(await erm_zapad.async_fetch(session, hub)) == 104
@@ -97,6 +100,24 @@ async def test_client_checks_outlast_maps_when_the_budget_runs_low(
     sent = aioclient_mock.call_count
     await erm_zapad.async_fetch(session, hub)
     assert actions(aioclient_mock)[sent:] == ["viewitn", "viewitn_plan", "GET", "draw"]
+
+
+async def test_client_checks_survive_a_failed_area_lookup(
+    hass: HomeAssistant, aioclient_mock
+) -> None:
+    class NoAreas(StubHub):
+        async def async_areas(self):
+            raise ClientError("sofiaplan is down")
+
+    mock_erm(aioclient_mock, viewitn=OUTAGE, viewitn_plan=NO_PLAN)
+    session = async_get_clientsession(hass)
+
+    # The exact answer is not thrown away because the district could not be worked out.
+    (outage,) = await erm_zapad.async_fetch(session, NoAreas(numbers={"sub": NUMBER}))
+    assert outage.subentry_id == "sub"
+    # With locations only, the failure shows, and the last good snapshot stays in place.
+    with pytest.raises(ClientError):
+        await erm_zapad.async_fetch(session, NoAreas())
 
 
 async def test_refusal_keeps_data_and_delays_the_next_poll(hass: HomeAssistant, snapshots) -> None:

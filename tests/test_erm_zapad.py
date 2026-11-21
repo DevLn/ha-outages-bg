@@ -49,7 +49,7 @@ class StubHub:
         return self._numbers
 
 
-def mock_erm(aioclient_mock, **answers: str | bytes) -> None:
+def mock_erm(aioclient_mock, page: str | None = None, **answers: str | bytes) -> None:
     """Serve the outage page on GET and one answer per POST action."""
 
     async def post(method, url, data):
@@ -58,7 +58,7 @@ def mock_erm(aioclient_mock, **answers: str | bytes) -> None:
             return AiohttpClientMockResponse(method, url, response=answer)
         return AiohttpClientMockResponse(method, url, text="﻿\r\n" + answer)
 
-    aioclient_mock.get(erm_zapad.URL, text=sample("page_fragment_2026-11-21.html"))
+    aioclient_mock.get(erm_zapad.URL, text=page or sample("page_fragment_2026-11-21.html"))
     aioclient_mock.post(erm_zapad.URL, side_effect=post)
 
 
@@ -143,6 +143,26 @@ async def test_only_maps_of_named_municipalities_are_fetched(
     calls = len(aioclient_mock.mock_calls)
     assert await erm_zapad.async_fetch(session, StubHub()) == []
     assert len(aioclient_mock.mock_calls) == calls
+
+
+async def test_sofia_district_is_not_a_namesake_municipality(
+    hass: HomeAssistant, aioclient_mock
+) -> None:
+    # Seen live on 2026-11-21: община Искър near Pleven shares its name with район Искър.
+    page = sample("page_fragment_2026-11-21.html")
+    both = page.replace("</ul>", "", 1) + page.replace("PVN39", "SOF15").replace("Кнежа", "ИСКЪР")
+    both = both.replace("PVN39", "PVN23").replace("Кнежа", "Искър")
+    assert parse_municipalities(both) == {"PVN23": "Искър", "SOF15": "ИСКЪР"}
+    aioclient_mock.get(erm_zapad.URL, text=both)
+    aioclient_mock.post(erm_zapad.URL, text='{"1":{"cities":""}}')
+    session = async_get_clientsession(hass)
+
+    await erm_zapad._map_outages(session, StubHub(districts=("ИСКЪР",)))
+    assert [c[2]["gm_obstina"] for c in aioclient_mock.mock_calls[1:]] == ["SOF15"]
+    # A typed keyword is taken at its word.
+    aioclient_mock.mock_calls.clear()
+    await erm_zapad._map_outages(session, StubHub(keywords=("Искър",)))
+    assert [c[2]["gm_obstina"] for c in aioclient_mock.mock_calls[1:]] == ["PVN23", "SOF15"]
 
 
 def test_schedule_list() -> None:
