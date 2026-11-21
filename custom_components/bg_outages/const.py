@@ -24,3 +24,6 @@ TIER_LOW = "low"
 REASON_INSIDE_AREA = "inside_area"
 REASON_NEAR_AREA = "near_area"
 REASON_NEAR_POINT = "near_point"
+
+# Sent with every provider request so operators can tell who is calling.
+USER_AGENT = "Mozilla/5.0 (Home Assistant bg_outages)"
