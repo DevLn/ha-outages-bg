@@ -1,10 +1,10 @@
 """Overgas parser against live responses recorded on 2026-11-21, plus synthetic geometry."""
 
-from datetime import datetime
+from datetime import datetime, timedelta
 import json
 from pathlib import Path
-from types import SimpleNamespace
 
+from freezegun.api import FrozenDateTimeFactory
 import pytest
 
 from homeassistant.core import HomeAssistant
@@ -12,6 +12,8 @@ from homeassistant.helpers.aiohttp_client import async_get_clientsession
 
 from custom_components.bg_outages.providers import SOFIA, ParseError, overgas
 from custom_components.bg_outages.providers.overgas import parse
+
+from .test_erm_zapad import StubHub
 
 SAMPLES = Path(__file__).parent.parent / "samples" / "overgas"
 
@@ -118,10 +120,34 @@ async def test_subscriber_numbers_are_fetched_only_when_needed(
             c[1].path.split("/")[-2]: "consumernumber" in c[1].query["outFields"] for c in calls
         }
 
-    await overgas.async_fetch(session, SimpleNamespace(customer_numbers=lambda key: {}))
+    await overgas.async_fetch(session, StubHub())
     assert fields() == {"0": False, "1": False, "2": False, "3": False}
-    await overgas.async_fetch(session, SimpleNamespace(customer_numbers=lambda key: {"s": "1"}))
+    await overgas.async_fetch(session, StubHub(numbers={"s": "1"}))
     assert fields() == {"0": True, "1": True, "2": False, "3": False}
+
+
+async def test_emergencies_every_poll_and_planned_works_when_due(
+    hass: HomeAssistant, aioclient_mock, freezer: FrozenDateTimeFactory
+) -> None:
+    for layer, data in load().items():
+        aioclient_mock.get(f"{overgas.BASE_URL}/{layer}/query", json=data)
+    session = async_get_clientsession(hass)
+    hub = StubHub()
+
+    def layers() -> list[str]:
+        asked = [c[1].path.split("/")[-2] for c in aioclient_mock.mock_calls]
+        aioclient_mock.mock_calls.clear()
+        return asked
+
+    first = await overgas.async_fetch(session, hub)
+    assert layers() == ["0", "2", "1", "3"]
+    # Until the planned layers are due again, they come from memory.
+    assert await overgas.async_fetch(session, hub) == first
+    assert layers() == ["1", "3"]
+    # Three times in the 18 hours outside the night pause.
+    freezer.tick(timedelta(hours=6, minutes=1))
+    await overgas.async_fetch(session, hub)
+    assert layers() == ["0", "2", "1", "3"]
 
 
 def test_unknown_format_raises() -> None:

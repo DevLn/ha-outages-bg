@@ -11,6 +11,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
 
 from custom_components.bg_outages.const import DOMAIN
+from custom_components.bg_outages.coordinator import PROVIDERS
 
 # A made-up point; never the real home.
 LAT, LON = 42.7, 23.3
@@ -106,12 +107,20 @@ def customer_number(provider: str = "erm_zapad", number: str = "000000000000") -
 
 
 async def setup_entry(
-    hass: HomeAssistant, east: float = 0, keywords: str = "", extra: tuple[dict, ...] = ()
+    hass: HomeAssistant,
+    east: float = 0,
+    keywords: str = "",
+    extra: tuple[dict, ...] = (),
+    night: dict[str, list[int]] | None = None,
 ) -> MockConfigEntry:
-    """An entry with one fixed location that many metres east of the test point."""
+    """An entry with one fixed location that many metres east of the test point.
+
+    Without night hours no provider pauses, so a test does not depend on when it runs.
+    """
     lon, lat = at(east, 0)
     entry = MockConfigEntry(
         domain=DOMAIN,
+        options={"night": {p.KEY: [0, 0] for p in PROVIDERS} if night is None else night},
         subentries_data=[
             {
                 "subentry_type": "location",

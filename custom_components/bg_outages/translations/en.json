@@ -10,6 +10,25 @@
       "single_instance_allowed": "Already configured. Add more locations from the integration page."
     }
   },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Night pause",
+        "description": "Each provider is left alone at night, from midnight to 6 o'clock unless changed here. Pick the provider whose pause you want to change.",
+        "data": {
+          "provider": "Provider"
+        }
+      },
+      "night": {
+        "title": "Night pause",
+        "description": "Hours, in Bulgarian time, between which {provider} is not asked. The last snapshot from before the pause stays in place until the first check after it. Equal hours turn the pause off.",
+        "data": {
+          "night_start": "From hour",
+          "night_end": "To hour"
+        }
+      }
+    }
+  },
   "config_subentries": {
     "location": {
       "entry_type": "Location",

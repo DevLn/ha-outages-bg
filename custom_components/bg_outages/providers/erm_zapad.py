@@ -54,7 +54,7 @@ from ..const import (
     USER_AGENT,
 )
 from ..models import Outage, Point
-from . import SOFIA, ParseError, RateLimited
+from . import PLANNED_PER_DAY, REFUSAL_PAUSE, SOFIA, ParseError, RateLimited, async_planned
 from .erm_zapad_pdf import schedule_rows
 
 if TYPE_CHECKING:
@@ -75,20 +75,13 @@ _TIMEOUT = ClientTimeout(total=40)
 # Request budget. The site asks callers to stay under "100" without naming a period,
 # so the cautious reading is 100 a day. Every knob below follows from that guess; when
 # the log shows refusals (or never any), tune BUDGET and BUDGET_WINDOW.
+# The budget is spent on the hours outside the night pause. Running outages are asked
+# for on every poll; the planned side (the 48-hour plan of a client number, the
+# schedules for today and the days ahead) is read PLANNED_PER_DAY times a day.
 BUDGET = 90
 BUDGET_WINDOW = timedelta(hours=24)
 # Kept free for client number checks, which are exact, when maps and schedules run hot.
 BUDGET_RESERVE = 10
-# After a "tomuch" refusal nothing is sent for this long.
-REFUSAL_PAUSE = timedelta(hours=1)
-# Nothing is asked between midnight and this hour, Sofia time; the budget is spent
-# on the hours when someone is awake to act on an alert.
-NIGHT_END = 6
-# Running outages are asked for on every poll. The planned side (the 48-hour plan of
-# a client number, the schedules for today and the days ahead) is read again this
-# often, which with the quiet night is three times a day: morning, midday, evening.
-# A published schedule may change, so a document that was read once is not final.
-PLAN_INTERVAL = timedelta(hours=6)
 
 # The schedule list is about 730 KB and a schedule PDF a few hundred KB.
 MAX_BYTES = 10 * 1024 * 1024
@@ -329,10 +322,9 @@ def interval(hub: Hub) -> timedelta:
     an outage runs in the municipality.
     """
     numbers = len(hub.customer_numbers(KEY))
-    awake = timedelta(hours=24 - NIGHT_END)
-    planned = (awake / PLAN_INTERVAL) * (numbers + 5)
-    polls = max(1.0, (BUDGET - BUDGET_RESERVE - planned) // (numbers + 1))
-    return max(INTERVAL, awake / polls)
+    planned = PLANNED_PER_DAY * (numbers + 5)
+    polls = max(1, (BUDGET - BUDGET_RESERVE - planned) // (numbers + 1))
+    return max(INTERVAL, hub.awake(KEY) / polls)
 
 
 def _spend(hub: Hub, essential: bool) -> None:
@@ -357,6 +349,7 @@ async def _request_bytes(
 ) -> bytes:
     """GET the page, or POST a form-encoded action, within the request budget."""
     _spend(hub, essential)
+    refusal = ""
     async with session.request(
         "POST" if data else "GET",
         URL,
@@ -364,25 +357,31 @@ async def _request_bytes(
         headers={"User-Agent": USER_AGENT},
         timeout=_TIMEOUT,
     ) as response:
-        response.raise_for_status()
-        # ponytail: trusts the declared length; a chunked answer is read whole.
-        if int(response.headers.get("Content-Length", 0)) > MAX_BYTES:
-            raise ParseError("answer is too large")
-        body = await response.read()
-    if body.strip(b"\xef\xbb\xbf \t\r\n") == b"tomuch":
+        if 400 <= response.status < 500:
+            refusal = f"HTTP {response.status}"
+        else:
+            response.raise_for_status()
+            # ponytail: trusts the declared length; a chunked answer is read whole.
+            if int(response.headers.get("Content-Length", 0)) > MAX_BYTES:
+                raise ParseError("answer is too large")
+            body = await response.read()
+            if body.strip(b"\xef\xbb\xbf \t\r\n") == b"tomuch":
+                refusal = "tomuch"
+    if refusal:
         cache = hub.coordinators[KEY].cache
         now = datetime.now(SOFIA)
         cache["paused_until"] = now + REFUSAL_PAUSE
         log = cache.get("requests", ())
         # The counts help to learn the real limit and its period.
         _LOGGER.warning(
-            "ERM Zapad refused a request (tomuch) after %d requests in the last hour"
+            "ERM Zapad refused a request (%s) after %d requests in the last hour"
             " and %d in the last 24 hours; pausing for %s",
+            refusal,
             sum(now - sent <= timedelta(hours=1) for sent in log),
             len(log),
             REFUSAL_PAUSE,
         )
-        raise RateLimited("refused with tomuch", REFUSAL_PAUSE.total_seconds())
+        raise RateLimited(f"refused with {refusal}", REFUSAL_PAUSE.total_seconds())
     return body
 
 
@@ -406,13 +405,11 @@ async def _schedule_outages(session: ClientSession, hub: Hub) -> list[Outage]:
     }
     if not areas:
         return []
-    cache = hub.coordinators[KEY].cache
-    now = datetime.now(SOFIA)
-    fetched, rows = cache.get("schedule", (None, []))
-    if fetched is None or now - fetched >= PLAN_INTERVAL:
+
+    async def read() -> list[dict[str, str]]:
         listing = await _request(session, hub, {"action": "showpdf"})
-        documents = parse_schedule_list(listing, now.date())
-        rows = []
+        documents = parse_schedule_list(listing, datetime.now(SOFIA).date())
+        rows: list[dict[str, str]] = []
         for day in sorted(documents)[:MAX_SCHEDULES]:
             pdf = await _request_bytes(
                 session, hub, {"action": "showdocid", "doc_id": str(documents[day])}
@@ -423,30 +420,31 @@ async def _schedule_outages(session: ClientSession, hub: Hub) -> list[Outage]:
                 rows += await hub.hass.async_add_executor_job(schedule_rows, pdf)
             except PDF_ERRORS as err:
                 raise ParseError(f"schedule {documents[day]} for {day}: {err!r}") from err
-        cache["schedule"] = (now, rows)
-    return schedule_outages(rows, areas)
+        return rows
+
+    return schedule_outages(await async_planned(hub, KEY, "schedule", read), areas)
 
 
 async def _client_outages(session: ClientSession, hub: Hub) -> list[Outage]:
     """Running and planned outages of every configured client number."""
-    cache = hub.coordinators[KEY].cache
     now = datetime.now(SOFIA)
     outages: list[Outage] = []
     for subentry_id, number in hub.customer_numbers(KEY).items():
         form = {"itn": number, "user": "", "lat": "0", "lon": "0"}
+
+        async def read_plan(form=form, subentry_id=subentry_id) -> list[Outage]:
+            return parse_client_outages(
+                await _request(session, hub, {**form, "action": "viewitn_plan"}, essential=True),
+                subentry_id,
+                plan=True,
+            )
+
         running = parse_client_outages(
             await _request(session, hub, {**form, "action": "viewitn"}, essential=True),
             subentry_id,
             plan=False,
         )
-        fetched, planned = cache.get(("plan", subentry_id), (None, []))
-        if fetched is None or now - fetched >= PLAN_INTERVAL:
-            planned = parse_client_outages(
-                await _request(session, hub, {**form, "action": "viewitn_plan"}, essential=True),
-                subentry_id,
-                plan=True,
-            )
-            cache["plan", subentry_id] = (now, planned)
+        planned = await async_planned(hub, KEY, ("plan", subentry_id), read_plan)
         # A planned outage that has started shows up as the running one.
         outages += running
         outages += [o for o in planned if not (running and o.start <= now)]
@@ -460,13 +458,7 @@ async def async_fetch(session: ClientSession, hub: Hub) -> list[Outage]:
     during the rest, or the page or the area lookup cannot be reached, the previous
     maps and schedules stand in, so an exact answer is never thrown away with them.
     """
-    coordinator = hub.coordinators[KEY]
-    # ponytail: at night the evening snapshot stands, so an outage that was running at
-    # midnight reads as running until the first poll after NIGHT_END. Ask once when it
-    # is due to end if that misleads.
-    if datetime.now(SOFIA).hour < NIGHT_END and coordinator.data is not None:
-        return coordinator.data
-    cache = coordinator.cache
+    cache = hub.coordinators[KEY].cache
     outages = await _client_outages(session, hub)
     # ponytail: a stand-in has no age limit of its own; it lasts until the part is
     # fetched again. Timestamp the parts if stale maps ever linger.

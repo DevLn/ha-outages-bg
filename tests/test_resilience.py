@@ -1,6 +1,9 @@
 """Stored snapshots, the broken-parser issue and diagnostics."""
 
-from datetime import timedelta
+from datetime import datetime, timedelta
+from unittest.mock import Mock
+
+from aiohttp import ClientResponseError
 
 from pytest_homeassistant_custom_component.common import async_fire_time_changed
 
@@ -11,7 +14,7 @@ from homeassistant.util import dt as dt_util
 from custom_components.bg_outages.const import DOMAIN
 from custom_components.bg_outages.diagnostics import async_get_config_entry_diagnostics
 from custom_components.bg_outages.models import Outage
-from custom_components.bg_outages.providers import ParseError
+from custom_components.bg_outages.providers import SOFIA, ParseError
 
 from .conftest import LAT, LON, refresh, setup_entry, square, state
 
@@ -90,3 +93,40 @@ async def test_diagnostics_hide_the_location(hass: HomeAssistant, snapshots) -> 
         {"notice": "sofiyska_voda:w1", "priority": "high", "match_reason": "inside_area"}
     ]
     assert diagnostics["providers"]["sofiyska_voda"]["outages"][0]["rings"] == 1
+
+
+async def test_night_pause_keeps_the_evening_snapshot(
+    hass: HomeAssistant, snapshots, freezer
+) -> None:
+    freezer.move_to(datetime(2026, 11, 22, 3, 0, tzinfo=SOFIA))
+    # The default hours everywhere, except that the water is asked around the clock.
+    entry = await setup_entry(hass, night={"sofiyska_voda": [0, 0]})
+    coordinators = entry.runtime_data.coordinators
+    gas = coordinators["overgas"].provider.async_fetch
+    water = coordinators["sofiyska_voda"].provider.async_fetch
+    # Without a snapshot the first fetch goes out even at night.
+    assert gas.call_count == water.call_count == 1
+
+    await refresh(hass, entry)
+    assert (gas.call_count, water.call_count) == (1, 2)
+    assert coordinators["overgas"].last_update_success
+
+    freezer.move_to(datetime(2026, 11, 22, 6, 0, tzinfo=SOFIA))
+    await refresh(hass, entry)
+    assert (gas.call_count, water.call_count) == (2, 3)
+
+
+async def test_refused_request_is_not_repeated_for_an_hour(
+    hass: HomeAssistant, snapshots
+) -> None:
+    entry = await setup_entry(hass)
+    coordinator = entry.runtime_data.coordinators["sofiyska_voda"]
+    fetch = coordinator.provider.async_fetch
+
+    fetch.side_effect = ClientResponseError(Mock(), (), status=403)
+    await refresh(hass, entry)
+    assert coordinator.last_exception.retry_after == 3600
+    # A server that is broken, not refusing, is asked again on the usual schedule.
+    fetch.side_effect = ClientResponseError(Mock(), (), status=502)
+    await refresh(hass, entry)
+    assert coordinator.last_exception.retry_after is None

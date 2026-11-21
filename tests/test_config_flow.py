@@ -1,4 +1,6 @@
-"""Config and subentry flows."""
+"""Config, options and subentry flows."""
+
+from datetime import datetime, timedelta
 
 import pytest
 
@@ -7,6 +9,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
 
 from custom_components.bg_outages.const import DOMAIN
+from custom_components.bg_outages.providers import SOFIA
 
 pytestmark = pytest.mark.usefixtures("snapshots")
 
@@ -85,3 +88,26 @@ async def test_add_and_reconfigure_location(hass: HomeAssistant) -> None:
     await hass.async_block_till_done()
     assert entry.subentries[office.subentry_id].data["radius_low"] == 800
     assert entry.subentries[office.subentry_id].data["keywords"] == "Княжево"
+
+
+async def test_night_pause_is_set_per_provider(hass: HomeAssistant, freezer) -> None:
+    entry = await _setup(hass)
+    assert entry.runtime_data.night("overgas") == (0, 6)
+
+    flows = hass.config_entries.options
+    result = await flows.async_init(entry.entry_id)
+    assert result["step_id"] == "init"
+    result = await flows.async_configure(result["flow_id"], {"provider": "overgas"})
+    assert result["step_id"] == "night"
+    result = await flows.async_configure(result["flow_id"], {"night_start": 23, "night_end": 5})
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    # Saving reloads the entry, so the new hours are in force; the others keep theirs.
+    hub = entry.runtime_data
+    assert hub.night("overgas") == (23, 5) and hub.night("erm_zapad") == (0, 6)
+    assert hub.awake("overgas") == timedelta(hours=18)
+    for hour, gas, power in ((22, False, False), (23, True, False), (2, True, True),
+                             (5, False, True), (6, False, False)):
+        freezer.move_to(datetime(2026, 11, 22, hour, 30, tzinfo=SOFIA))
+        assert (hub.asleep("overgas"), hub.asleep("erm_zapad")) == (gas, power), hour

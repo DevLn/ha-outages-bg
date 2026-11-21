@@ -1,5 +1,6 @@
 """ERM Zapad parsers against live answers recorded on 2026-11-21."""
 
+from collections import defaultdict
 from datetime import date, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
@@ -12,6 +13,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 
 from custom_components.bg_outages.areas import Areas
+from custom_components.bg_outages.coordinator import Hub
 from custom_components.bg_outages.matching import Location, match
 from custom_components.bg_outages.providers import SOFIA, ParseError, erm_zapad
 from custom_components.bg_outages.providers.erm_zapad import (
@@ -34,13 +36,17 @@ def sample(name: str) -> str:
 class StubHub:
     """Stands in for the hub: one location with the given names, and client numbers."""
 
+    # The night pause arithmetic is the hub's own, over the default hours.
+    night, awake, asleep = Hub.night, Hub.awake, Hub.asleep
+
     def __init__(
         self, hass: HomeAssistant | None = None, numbers: dict[str, str] | None = None, **names
     ) -> None:
         self.hass = hass
+        self.entry = SimpleNamespace(options={})
         self._areas = Areas(**names)
         self._numbers = numbers or {}
-        self.coordinators = {erm_zapad.KEY: SimpleNamespace(cache={}, data=None)}
+        self.coordinators = defaultdict(lambda: SimpleNamespace(cache={}, data=None))
 
     async def async_areas(self) -> dict[str, Areas]:
         return {"loc": self._areas}

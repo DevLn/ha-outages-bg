@@ -12,6 +12,7 @@ from homeassistant.config_entries import (
     ConfigFlow,
     ConfigFlowResult,
     ConfigSubentryFlow,
+    OptionsFlow,
     SubentryFlowResult,
 )
 from homeassistant.const import CONF_LATITUDE, CONF_LOCATION, CONF_LONGITUDE, CONF_NAME
@@ -35,12 +36,16 @@ from .const import (
     CONF_CITY_ID,
     CONF_DISTRICT_ID,
     CONF_KEYWORDS,
+    CONF_NIGHT,
+    CONF_NIGHT_END,
+    CONF_NIGHT_START,
     CONF_NUMBER,
     CONF_PROVIDER,
     CONF_RADIUS_HIGH,
     CONF_RADIUS_LOW,
     CONF_STREET_ID,
     CONF_TRACK_HOME,
+    DEFAULT_NIGHT,
     DEFAULT_RADIUS_HIGH,
     DEFAULT_RADIUS_LOW,
     DOMAIN,
@@ -58,6 +63,7 @@ _RADIUS = NumberSelector(
         min=0, max=5000, step=1, unit_of_measurement="m", mode=NumberSelectorMode.BOX
     )
 )
+_HOUR = NumberSelector(NumberSelectorConfig(min=0, max=23, step=1, mode=NumberSelectorMode.BOX))
 
 
 class BgOutagesConfigFlow(ConfigFlow, domain=DOMAIN):
@@ -88,6 +94,11 @@ class BgOutagesConfigFlow(ConfigFlow, domain=DOMAIN):
             ],
         )
 
+    @staticmethod
+    @callback
+    def async_get_options_flow(config_entry: ConfigEntry) -> NightOptionsFlow:
+        return NightOptionsFlow()
+
     @classmethod
     @callback
     def async_get_supported_subentry_types(
@@ -107,6 +118,50 @@ def _dropdown(options: list[tuple[Any, str]]) -> SelectSelector:
             mode=SelectSelectorMode.DROPDOWN,
         )
     )
+
+
+class NightOptionsFlow(OptionsFlow):
+    """The night pause of one provider: pick the provider, then its hours.
+
+    Saving goes through the entry's update listener, which reloads the entry.
+    """
+
+    _provider: str
+
+    async def async_step_init(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        if user_input is not None:
+            self._provider = user_input[CONF_PROVIDER]
+            return await self.async_step_night()
+        schema = vol.Schema(
+            {vol.Required(CONF_PROVIDER): _dropdown([(p.KEY, p.NAME) for p in PROVIDERS])}
+        )
+        return self.async_show_form(step_id="init", data_schema=schema)
+
+    async def async_step_night(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        options = self.config_entry.options
+        night = dict(options.get(CONF_NIGHT, {}))
+        if user_input is not None:
+            night[self._provider] = [
+                int(user_input[CONF_NIGHT_START]),
+                int(user_input[CONF_NIGHT_END]),
+            ]
+            return self.async_create_entry(data={**options, CONF_NIGHT: night})
+        start, end = night.get(self._provider, DEFAULT_NIGHT)
+        schema = vol.Schema(
+            {
+                vol.Required(CONF_NIGHT_START, default=start): _HOUR,
+                vol.Required(CONF_NIGHT_END, default=end): _HOUR,
+            }
+        )
+        return self.async_show_form(
+            step_id="night",
+            data_schema=schema,
+            description_placeholders={"provider": PROVIDERS_BY_KEY[self._provider].NAME},
+        )
 
 
 class A1AddressSubentryFlow(ConfigSubentryFlow):

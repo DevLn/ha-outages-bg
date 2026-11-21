@@ -4,18 +4,21 @@ from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
 import re
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from aiohttp import ClientSession
 
 from ..const import KIND_OUTAGE, KIND_PLANNED, REASON_CUSTOMER_NUMBER, SERVICE_GAS
 from ..models import Outage
-from . import SOFIA, ParseError, arcgis
+from . import SOFIA, ParseError, arcgis, async_planned
+
+if TYPE_CHECKING:
+    from ..coordinator import Hub
 
 KEY = "overgas"
 NAME = "Овергаз Мрежи"
 SERVICE = SERVICE_GAS
-INTERVAL = timedelta(minutes=15)
+INTERVAL = timedelta(minutes=30)
 
 BASE_URL = (
     "https://gisportal.overgas.bg/arcgis/rest/services"
@@ -119,18 +122,25 @@ def parse(layers: dict[int, Any], numbers: dict[str, str] | None = None) -> list
     return outages
 
 
-async def async_fetch(session: ClientSession, hub: Any = None) -> list[Outage]:
-    """Snapshot of the four interruption layers."""
-    numbers = hub.customer_numbers(KEY) if hub else {}
-    return parse(
-        {
+async def async_fetch(session: ClientSession, hub: Hub) -> list[Outage]:
+    """Snapshot of the interruption layers: emergencies, and planned works when due."""
+    numbers = hub.customer_numbers(KEY)
+
+    async def read(kind: str) -> dict[int, Any]:
+        return {
             layer: await arcgis.async_query(
                 session,
                 f"{BASE_URL}/{layer}",
                 # Subscriber numbers are fetched only when there is one to look for.
                 f"{FIELDS},{NUMBER_FIELD}" if numbers and layer in PARCEL_LAYERS else FIELDS,
             )
-            for layer in LAYERS
-        },
-        numbers,
+            for layer, layer_kind in LAYERS.items()
+            if layer_kind == kind
+        }
+
+    # Kept apart by whether numbers were asked for, so a number added later is looked
+    # for at once and not when the planned layers are next due.
+    planned = await async_planned(
+        hub, KEY, ("planned", bool(numbers)), lambda: read(KIND_PLANNED)
     )
+    return parse({**planned, **await read(KIND_OUTAGE)}, numbers)

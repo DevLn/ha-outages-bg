@@ -3,18 +3,21 @@
 from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from aiohttp import ClientSession
 
 from ..const import KIND_OUTAGE, KIND_PLANNED, SERVICE_WATER
 from ..models import Outage
-from . import SOFIA, ParseError, arcgis
+from . import SOFIA, ParseError, arcgis, async_planned
+
+if TYPE_CHECKING:
+    from ..coordinator import Hub
 
 KEY = "sofiyska_voda"
 NAME = "Софийска вода"
 SERVICE = SERVICE_WATER
-INTERVAL = timedelta(minutes=15)
+INTERVAL = timedelta(minutes=30)
 
 BASE_URL = (
     "https://gispx.sofiyskavoda.bg/arcgis/rest/services"
@@ -23,8 +26,8 @@ BASE_URL = (
 # The server answers 403 without a Referer from its own map application.
 REFERER = "https://gispx.sofiyskavoda.bg/WebApp.InfoCenter/?a=0&tab=0"
 SOURCE_URL = "https://www.sofiyskavoda.bg/water-stops"
-# Layer 3 "Планирани спирания" first, so layer 2 "Текущи спирания" wins on a shared id.
-LAYERS = (3, 2)
+PLANNED_LAYER = 3  # "Планирани спирания"
+CURRENT_LAYER = 2  # "Текущи спирания"
 # Named explicitly: the layers also carry staff logins, which must never be fetched.
 FIELDS = (
     "ALERTID,ALERTTYPE,DESCRIPTION,LOCATION,START_,ALERTEND,"
@@ -64,7 +67,7 @@ def parse(data: Any, layer: int) -> list[Outage]:
             start = _when(attrs["START_"], attrs["START_H"], attrs["START_M"])
             end = _when(attrs["ALERTEND"], attrs["END_H"], attrs["END_M"])
             alert_type = attrs["ALERTTYPE"] or ""
-            planned = layer == 3 or alert_type.startswith("Планирано")
+            planned = layer == PLANNED_LAYER or alert_type.startswith("Планирано")
             outages.append(
                 Outage(
                     provider=KEY,
@@ -86,12 +89,16 @@ def parse(data: Any, layer: int) -> list[Outage]:
     return outages
 
 
-async def async_fetch(session: ClientSession, hub: Any = None) -> list[Outage]:
-    """Snapshot of both layers for the whole city."""
-    by_id: dict[str, Outage] = {}
-    for layer in LAYERS:
+async def async_fetch(session: ClientSession, hub: Hub) -> list[Outage]:
+    """Snapshot for the whole city: the current stops, and the planned ones when due."""
+
+    async def read(layer: int) -> list[Outage]:
         data = await arcgis.async_query(
             session, f"{BASE_URL}/{layer}", FIELDS, {"Referer": REFERER}
         )
-        by_id.update((o.source_id, o) for o in parse(data, layer))
+        return parse(data, layer)
+
+    planned = await async_planned(hub, KEY, "planned", lambda: read(PLANNED_LAYER))
+    # The planned layer first, so the current one wins on a shared id.
+    by_id = {o.source_id: o for o in (*planned, *await read(CURRENT_LAYER))}
     return list(by_id.values())

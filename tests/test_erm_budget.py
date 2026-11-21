@@ -46,15 +46,14 @@ async def test_a_day_rests_at_night_and_reads_the_planned_side_three_times(
     session = async_get_clientsession(hass)
     # The whole regular load: a client number, the page, the schedules.
     hub = StubHub(hass, numbers={"sub": NUMBER}, districts=("ВИТОША",), quarters=("КНЯЖЕВО",))
-    coordinator = hub.coordinators[erm_zapad.KEY]
-    coordinator.data = []  # the evening's snapshot
     step = erm_zapad.interval(hub)
 
     freezer.move_to(datetime(2026, 11, 22, 0, 0, tzinfo=SOFIA))
     while (now := datetime.now(SOFIA)).day == 22:
-        coordinator.data = await erm_zapad.async_fetch(session, hub)
-        if now.hour < erm_zapad.NIGHT_END:
-            assert aioclient_mock.call_count == 0
+        # The coordinator asks the provider only outside the night pause.
+        assert hub.asleep(erm_zapad.KEY) == (now.hour < 6)
+        if not hub.asleep(erm_zapad.KEY):
+            await erm_zapad.async_fetch(session, hub)
         freezer.tick(step)
 
     day = actions(aioclient_mock)
@@ -87,6 +86,17 @@ async def test_refusal_pauses_everything_for_an_hour(
     aioclient_mock.clear_requests()
     mock_erm(aioclient_mock, viewitn=NO_OUTAGE, viewitn_plan=NO_PLAN)
     assert await erm_zapad.async_fetch(session, hub) == []
+
+
+async def test_http_refusal_pauses_like_tomuch(hass: HomeAssistant, aioclient_mock) -> None:
+    aioclient_mock.post(erm_zapad.URL, status=403)
+    session = async_get_clientsession(hass)
+    hub = StubHub(numbers={"sub": NUMBER})
+
+    for _ in range(2):
+        with pytest.raises(RateLimited):
+            await erm_zapad.async_fetch(session, hub)
+    assert aioclient_mock.call_count == 1
 
 
 async def test_client_checks_outlast_maps_when_the_budget_runs_low(

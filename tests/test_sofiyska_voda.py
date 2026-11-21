@@ -6,8 +6,13 @@ from pathlib import Path
 
 import pytest
 
-from custom_components.bg_outages.providers import SOFIA, ParseError
+from homeassistant.core import HomeAssistant
+from homeassistant.helpers.aiohttp_client import async_get_clientsession
+
+from custom_components.bg_outages.providers import SOFIA, ParseError, sofiyska_voda
 from custom_components.bg_outages.providers.sofiyska_voda import parse
+
+from .test_erm_zapad import StubHub
 
 SAMPLES = Path(__file__).parent.parent / "samples" / "sofiyska_voda"
 
@@ -77,3 +82,18 @@ def test_samples_hold_no_staff_names() -> None:
     for path in SAMPLES.glob("*.json"):
         text = path.read_text(encoding="utf-8")
         assert not any(f in text for f in ("wsi_", "LASTEDITOR", "CREATEDBY", "CONTACT"))
+
+
+async def test_current_stops_every_poll_and_planned_ones_when_due(
+    hass: HomeAssistant, aioclient_mock
+) -> None:
+    for layer in (2, 3):
+        aioclient_mock.get(f"{sofiyska_voda.BASE_URL}/{layer}/query", json=load(layer))
+    session = async_get_clientsession(hass)
+    hub = StubHub()
+
+    stops = await sofiyska_voda.async_fetch(session, hub)
+    assert await sofiyska_voda.async_fetch(session, hub) == stops
+    # The planned layer is read once and kept; the current one is asked both times.
+    assert [c[1].path.split("/")[-2] for c in aioclient_mock.mock_calls] == ["3", "2", "2"]
+    assert all(c[3]["Referer"] == sofiyska_voda.REFERER for c in aioclient_mock.mock_calls)

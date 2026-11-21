@@ -17,7 +17,7 @@ from aiohttp import ClientSession, ClientTimeout
 from ..areas import Areas, name_in
 from ..const import KIND_PLANNED, REASON_AREA_NAME, SERVICE_TRAFFIC, TIER_LOW, USER_AGENT
 from ..models import Outage
-from . import ParseError
+from . import ParseError, async_planned
 
 if TYPE_CHECKING:
     from ..coordinator import Hub
@@ -25,7 +25,8 @@ if TYPE_CHECKING:
 KEY = "sofia_bg"
 NAME = "Столична община"
 SERVICE = SERVICE_TRAFFIC
-INTERVAL = timedelta(hours=1)
+# How often the provider is looked at; the feed itself is read only when due.
+INTERVAL = timedelta(minutes=30)
 # A title can only ever say "somewhere around".
 TIERS = (TIER_LOW,)
 
@@ -82,8 +83,13 @@ async def async_fetch(session: ClientSession, hub: Hub) -> list[Outage]:
     }
     if not areas:
         return []
-    async with session.get(
-        URL, headers={"User-Agent": USER_AGENT}, timeout=_TIMEOUT
-    ) as response:
-        response.raise_for_status()
-        return parse(await response.text(), areas)
+
+    async def read() -> str:
+        async with session.get(
+            URL, headers={"User-Agent": USER_AGENT}, timeout=_TIMEOUT
+        ) as response:
+            response.raise_for_status()
+            return await response.text()
+
+    # Announcements only, so the whole feed is the planned side.
+    return parse(await async_planned(hub, KEY, "feed", read), areas)

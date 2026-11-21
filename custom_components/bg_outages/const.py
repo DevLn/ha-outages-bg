@@ -16,6 +16,13 @@ CONF_CITY_ID = "city_id"
 CONF_DISTRICT_ID = "district_id"
 CONF_STREET_ID = "street_id"
 CONF_BUILDING_ID = "building_id"
+# Entry options: provider key -> [start hour, end hour] of its night pause.
+CONF_NIGHT = "night"
+CONF_NIGHT_START = "night_start"
+CONF_NIGHT_END = "night_end"
+
+# Hours, Sofia time, between which a provider is not asked. Equal hours mean no pause.
+DEFAULT_NIGHT = (0, 6)
 
 # Starting values; tune per location after the first real outages.
 DEFAULT_RADIUS_HIGH = 50

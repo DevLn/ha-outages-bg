@@ -27,11 +27,13 @@ from . import areas
 from .areas import Areas
 from .const import (
     CONF_KEYWORDS,
+    CONF_NIGHT,
     CONF_NUMBER,
     CONF_PROVIDER,
     CONF_RADIUS_HIGH,
     CONF_RADIUS_LOW,
     CONF_TRACK_HOME,
+    DEFAULT_NIGHT,
     DOMAIN,
     STALE_AFTER_HOURS,
     SUBENTRY_A1,
@@ -43,6 +45,8 @@ from .const import (
 from .matching import Location, Match, match
 from .models import Outage
 from .providers import (
+    REFUSAL_PAUSE,
+    SOFIA,
     ParseError,
     RateLimited,
     a1,
@@ -100,6 +104,11 @@ class ProviderCoordinator(DataUpdateCoordinator[list[Outage]]):
         )
 
     async def _async_update_data(self) -> list[Outage]:
+        # ponytail: in the night pause the evening snapshot stands, so an outage that
+        # was running when the pause began reads as running until the first poll after
+        # it. Ask once when the outage is due to end if that misleads.
+        if self.data is not None and self.hub.asleep(self.provider.KEY):
+            return self.data
         try:
             outages = await self.provider.async_fetch(
                 async_get_clientsession(self.hass), self.hub
@@ -110,10 +119,14 @@ class ProviderCoordinator(DataUpdateCoordinator[list[Outage]]):
             ) from err
         except aiohttp.ClientResponseError as err:
             retry_after = (err.headers or {}).get("Retry-After", "")
-            raise UpdateFailed(
-                f"{self.provider.NAME}: {err!r}",
-                retry_after=float(retry_after) if retry_after.isdigit() else None,
-            ) from err
+            if retry_after.isdigit():
+                pause: float | None = float(retry_after)
+            elif 400 <= err.status < 500:
+                # Refused, not broken: asking again in a few minutes only adds to it.
+                pause = REFUSAL_PAUSE.total_seconds()
+            else:
+                pause = None
+            raise UpdateFailed(f"{self.provider.NAME}: {err!r}", retry_after=pause) from err
         except ParseError as err:
             # A changed format must be visible, not read as "no outages".
             ir.async_create_issue(
@@ -293,6 +306,21 @@ class Hub:
     def _notify(self, _: datetime | None = None) -> None:
         for update in list(self._listeners):
             update()
+
+    def night(self, provider: str) -> tuple[int, int]:
+        """The hours, Sofia time, between which the provider is not asked."""
+        start, end = self.entry.options.get(CONF_NIGHT, {}).get(provider, DEFAULT_NIGHT)
+        return start, end
+
+    def awake(self, provider: str) -> timedelta:
+        """How much of a day the provider is asked."""
+        start, end = self.night(provider)
+        return timedelta(hours=24 - (end - start) % 24)
+
+    def asleep(self, provider: str) -> bool:
+        """True during the night pause of the provider; a pause may span midnight."""
+        start, end = self.night(provider)
+        return (datetime.now(SOFIA).hour - start) % 24 < (end - start) % 24
 
     def customer_numbers(self, provider: str) -> dict[str, str]:
         """Subentry id -> customer number, for one provider."""
