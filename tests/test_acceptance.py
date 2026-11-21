@@ -18,7 +18,7 @@ from custom_components.bg_outages import areas
 from custom_components.bg_outages.const import DOMAIN
 from custom_components.bg_outages.providers import SOFIA, erm_zapad, overgas, sofiyska_voda
 
-from .conftest import district_geojson, refresh, state
+from .conftest import district_geojson, quarter_geojson, refresh, state
 
 SAMPLES = Path(__file__).parent.parent / "samples"
 INSIDE, NEAR = 0, 1
@@ -30,7 +30,8 @@ def load(path: str) -> dict:
 
 def mock_providers(aioclient_mock, water_current: dict) -> None:
     aioclient_mock.clear_requests()
-    aioclient_mock.get(areas.DISTRICTS_URL, json=district_geojson())
+    aioclient_mock.get(areas.DISTRICTS[0], json=district_geojson())
+    aioclient_mock.get(areas.QUARTERS[0], json=quarter_geojson())
     aioclient_mock.get(
         erm_zapad.URL,
         text=(SAMPLES / "erm_zapad/page_fragment_2026-11-21.html").read_text(encoding="utf-8"),

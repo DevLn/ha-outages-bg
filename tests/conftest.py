@@ -54,24 +54,38 @@ def snapshots():
         p.stop()
 
 
+def _feature(properties: dict, half: float, east: float) -> dict:
+    ring = [list(p) for p in square(half, east)]
+    return {
+        "type": "Feature",
+        "properties": properties,
+        "geometry": {"type": "MultiPolygon", "coordinates": [[ring + ring[:1]]]},
+    }
+
+
 def district_geojson() -> dict:
     """Synthetic stand-in for Sofiaplan dataset 350: the test point is in ВИТОША,
     ОВЧА КУПЕЛ starts 300 m to the east and БАНКЯ lies far to the west."""
-
-    def feature(name: str, half: float, east: float) -> dict:
-        ring = [list(p) for p in square(half, east)]
-        return {
-            "type": "Feature",
-            "properties": {"obns_cyr": name},
-            "geometry": {"type": "MultiPolygon", "coordinates": [[ring + ring[:1]]]},
-        }
-
     return {
         "type": "FeatureCollection",
         "features": [
-            feature("БАНКЯ", 1000, -9000),
-            feature("ВИТОША", 300, 0),
-            feature("ОВЧА КУПЕЛ", 300, 600),
+            _feature({"obns_cyr": "БАНКЯ"}, 1000, -9000),
+            _feature({"obns_cyr": "ВИТОША"}, 300, 0),
+            _feature({"obns_cyr": "ОВЧА КУПЕЛ"}, 300, 600),
+        ],
+    }
+
+
+def quarter_geojson() -> dict:
+    """Synthetic stand-in for Sofiaplan dataset 297: the test point is in КВ. КНЯЖЕВО,
+    with an unnamed patch on top of it and ЖК. ОВЧА КУПЕЛ 2 starting 300 m to the east."""
+    return {
+        "type": "FeatureCollection",
+        "features": [
+            _feature({"kvname": "---", "prefname": None}, 50, 0),
+            _feature({"kvname": "КВ. КНЯЖЕВО", "prefname": "КВ."}, 300, 0),
+            _feature({"kvname": "ЖК. ОВЧА КУПЕЛ 2", "prefname": "ЖК."}, 300, 600),
+            _feature({"kvname": "С. ЧЕПИНЦИ", "prefname": "С."}, 1000, 20000),
         ],
     }
 

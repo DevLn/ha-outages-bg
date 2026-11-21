@@ -174,19 +174,27 @@ class Hub:
             position = f"{location.latitude:.6f},{location.longitude:.6f},{location.radius_low}"
             key = hashlib.sha256(position.encode()).hexdigest()[:16]
             if key not in self._area_cache:
-                districts = await self.hass.async_add_executor_job(
-                    areas.names_within,
-                    await areas.async_download(session, areas.DISTRICTS_URL),
-                    areas.DISTRICT_NAME,
-                    location.latitude,
-                    location.longitude,
-                    location.radius_low,
-                )
-                self._area_cache[key] = {"districts": list(districts)}
+                names = {}
+                for kind, (url, name_of) in (
+                    ("districts", areas.DISTRICTS),
+                    ("quarters", areas.QUARTERS),
+                ):
+                    names[kind] = list(
+                        await self.hass.async_add_executor_job(
+                            areas.names_within,
+                            await areas.async_download(session, url),
+                            name_of,
+                            location.latitude,
+                            location.longitude,
+                            location.radius_low,
+                        )
+                    )
+                self._area_cache[key] = names
                 self._area_store.async_delay_save(lambda: self._area_cache, 10)
             keywords = subentry.data.get(CONF_KEYWORDS, "")
             result[subentry.subentry_id] = Areas(
                 districts=tuple(self._area_cache[key]["districts"]),
+                quarters=tuple(self._area_cache[key]["quarters"]),
                 keywords=tuple(k.strip() for k in keywords.split(",") if k.strip()),
             )
         return result

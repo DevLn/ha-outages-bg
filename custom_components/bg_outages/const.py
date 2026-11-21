@@ -33,6 +33,7 @@ REASON_INSIDE_AREA = "inside_area"
 REASON_NEAR_AREA = "near_area"
 REASON_NEAR_POINT = "near_point"
 REASON_CUSTOMER_NUMBER = "customer_number"
+REASON_AREA_NAME = "area_name"
 
 # Sent with every provider request so operators can tell who is calling.
 USER_AGENT = "Mozilla/5.0 (Home Assistant bg_outages)"

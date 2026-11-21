@@ -12,6 +12,11 @@ Undocumented endpoints of https://info.ermzapad.bg/webint/vok/avplan.php:
   POST itn=<client number>&action=viewitn_plan&user=&lat=0&lon=0
                                  -> HTML, planned outages in the next 48 hours (a running
                                     one is not included)
+  POST action=showpdf            -> HTML list of every daily schedule since 2021 (about
+                                    730 KB): previewdoc(<id>) and a date badge per PDF
+  POST action=showdocid&doc_id=<id>
+                                 -> PDF "Планирани прекъсвания за DD.MM.YYYY": rows of
+                                    област / община / "Част от <place>" / start / end
 Answers are UTF-8 with a BOM and served as text/html even when they are JSON.
 No endpoint tells an unknown client number from a valid one: a mistyped number answers
 "no outage" forever. The per-point variants (viewpod, viewpod_plan with pod=32Z…) are
@@ -24,19 +29,22 @@ coordinates instead of the place text is new here.
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta
+from collections import Counter
+from datetime import date, datetime, timedelta
 import html
 import json
 import logging
 import re
 from typing import TYPE_CHECKING, Any
+import zlib
 
 from aiohttp import ClientSession, ClientTimeout
 
-from ..areas import name_in
+from ..areas import Areas, name_in, norm
 from ..const import (
     KIND_OUTAGE,
     KIND_PLANNED,
+    REASON_AREA_NAME,
     REASON_CUSTOMER_NUMBER,
     SERVICE_POWER,
     TIER_HIGH,
@@ -45,6 +53,7 @@ from ..const import (
 )
 from ..models import Outage, Point
 from . import SOFIA, ParseError
+from .erm_zapad_pdf import schedule_rows
 
 if TYPE_CHECKING:
     from ..coordinator import Hub
@@ -59,7 +68,16 @@ INTERVAL = timedelta(minutes=30)
 # The host has moved before (info.cez.bg, info.electrohold.bg); redirects are followed.
 URL = "https://info.ermzapad.bg/webint/vok/avplan.php"
 CHECK_URL = f"{URL}?BBKING=FYI"
+PLAN_URL = f"{URL}?PLAN=FYI"
 _TIMEOUT = ClientTimeout(total=40)
+# The schedule list is about 730 KB and a schedule PDF a few hundred KB.
+MAX_BYTES = 10 * 1024 * 1024
+# The schedules for today and the days ahead are downloaded again this often: a
+# published schedule may change, so a document that was read once is not final.
+SCHEDULE_INTERVAL = timedelta(hours=6)
+# Schedules appear about two days ahead; more than this many is not expected.
+MAX_SCHEDULES = 5
+SCHEDULE_NOTE = "Индикативен график на ниво квартал; засяга само част от адресите."
 # Municipalities whose outage map is fetched in one poll; each costs a request.
 MAX_MUNICIPALITIES = 3
 # The running outage of a client number is asked for on every poll, the 48-hour plan
@@ -70,6 +88,17 @@ PLAN_INTERVAL = timedelta(hours=3)
 CUSTOMER_NUMBER_RE = re.compile(r"\d{12}")
 POINT_RE = re.compile(r"32Z[0-9A-Z]{13}")
 NO_OUTAGE_RE = re.compile(r"\bняма\s+(?:регистрирано|планирани)", re.I)
+LIST_RE = re.compile(r"previewdoc\((\d+)\);\">[^<]*</a>\s*<span[^>]*>(\d{2}\.\d{2}\.\d{4})<")
+# What a malformed PDF surfaces as from the text extraction.
+PDF_ERRORS = (
+    ValueError,
+    KeyError,
+    IndexError,
+    AttributeError,
+    TypeError,
+    RecursionError,
+    zlib.error,
+)
 
 MUNICIPALITY_RE = re.compile(
     r"show_obstina\('([A-Z]{3}\d{2})','[A-Z]{3}'\)[^>]*>(?:\s*<[^>]*>)*\s*община\s+([^<]+?)\s*<"
@@ -219,8 +248,64 @@ def parse_client_outages(body: str, subentry_id: str, plan: bool) -> list[Outage
     ]
 
 
-async def _request(session: ClientSession, data: dict[str, str] | None = None) -> str:
-    """GET the page, or POST a form-encoded action; the BOM is stripped."""
+def parse_schedule_list(listing: str, since: date) -> dict[date, int]:
+    """The showpdf answer -> document id per day, from the given day on."""
+    entries = LIST_RE.findall(listing)
+    if not entries:
+        raise ParseError("schedule list is empty or its format changed")
+    documents: dict[date, int] = {}
+    for doc_id, day_text in entries:
+        day = datetime.strptime(day_text, "%d.%m.%Y").date()
+        if day >= since:
+            # Should a day be published twice, the newer document wins.
+            documents[day] = max(int(doc_id), documents.get(day, 0))
+    return documents
+
+
+def schedule_outages(rows: list[dict[str, str]], areas: dict[str, Areas]) -> list[Outage]:
+    """Schedule rows that name a quarter around a location -> low-tier outages bound to it.
+
+    The schedules carry no streets, and the document itself calls them indicative, so
+    a row never reaches the high tier. Only the client number check is exact.
+    """
+    outages = []
+    for subentry_id, area in areas.items():
+        names = (*area.quarters, *area.keywords)
+        seen: Counter[str] = Counter()
+        for row in rows:
+            # Sofiaplan knows the location, so it is in Sofia; quarters elsewhere share names.
+            if area.districts and norm(row["oblast"]) != "СОФИЯ ГРАД":
+                continue
+            if not any(name_in(name, row["place"]) for name in names):
+                continue
+            try:
+                start, end = _time(row["start"]), _time(row["end"])
+            except ValueError as err:
+                raise ParseError(f"unreadable time in schedule row: {err}") from err
+            ident = f"{start:%Y%m%d}-{norm(row['district'])}-{norm(row['place'])}"
+            seen[ident] += 1
+            outages.append(
+                Outage(
+                    provider=KEY,
+                    service=SERVICE,
+                    kind=KIND_PLANNED,
+                    # Without the time of day: a moved window is an update of the same row.
+                    source_id=f"pdf-{subentry_id}-{ident}-{seen[ident]}",
+                    start=start,
+                    end=end if end > start else None,
+                    description=SCHEDULE_NOTE,
+                    area=f"Част от {row['place']}, община {row['district']}",
+                    source_url=PLAN_URL,
+                    max_tier=TIER_LOW,
+                    subentry_id=subentry_id,
+                    reason=REASON_AREA_NAME,
+                )
+            )
+    return outages
+
+
+async def _request_bytes(session: ClientSession, data: dict[str, str] | None = None) -> bytes:
+    """GET the page, or POST a form-encoded action."""
     async with session.request(
         "POST" if data else "GET",
         URL,
@@ -229,7 +314,44 @@ async def _request(session: ClientSession, data: dict[str, str] | None = None) -
         timeout=_TIMEOUT,
     ) as response:
         response.raise_for_status()
-        return (await response.read()).decode("utf-8-sig", "replace").strip()
+        # ponytail: trusts the declared length; a chunked answer is read whole.
+        if int(response.headers.get("Content-Length", 0)) > MAX_BYTES:
+            raise ParseError("answer is too large")
+        return await response.read()
+
+
+async def _request(session: ClientSession, data: dict[str, str] | None = None) -> str:
+    """The answer as text, with the BOM stripped."""
+    return (await _request_bytes(session, data)).decode("utf-8-sig", "replace").strip()
+
+
+async def _schedule_outages(session: ClientSession, hub: Hub) -> list[Outage]:
+    """Planned outages by quarter, from the daily schedules for today and the days ahead."""
+    areas = {
+        subentry_id: area
+        for subentry_id, area in (await hub.async_areas()).items()
+        if area.quarters or area.keywords
+    }
+    if not areas:
+        return []
+    cache = hub.coordinators[KEY].cache
+    now = datetime.now(SOFIA)
+    fetched, rows = cache.get("schedule", (None, []))
+    if fetched is None or now - fetched >= SCHEDULE_INTERVAL:
+        documents = parse_schedule_list(await _request(session, {"action": "showpdf"}), now.date())
+        rows = []
+        for day in sorted(documents)[:MAX_SCHEDULES]:
+            pdf = await _request_bytes(
+                session, {"action": "showdocid", "doc_id": str(documents[day])}
+            )
+            if not pdf.startswith(b"%PDF"):
+                raise ParseError(f"schedule {documents[day]} for {day} is not a PDF")
+            try:
+                rows += await hub.hass.async_add_executor_job(schedule_rows, pdf)
+            except PDF_ERRORS as err:
+                raise ParseError(f"schedule {documents[day]} for {day}: {err!r}") from err
+        cache["schedule"] = (now, rows)
+    return schedule_outages(rows, areas)
 
 
 async def _client_outages(session: ClientSession, hub: Hub) -> list[Outage]:
@@ -257,8 +379,12 @@ async def _client_outages(session: ClientSession, hub: Hub) -> list[Outage]:
 
 
 async def async_fetch(session: ClientSession, hub: Hub) -> list[Outage]:
-    """Client number checks, then running outages around the configured locations."""
-    return await _client_outages(session, hub) + await _map_outages(session, hub)
+    """Client number checks, running outages around the locations, then the schedules."""
+    return (
+        await _client_outages(session, hub)
+        + await _map_outages(session, hub)
+        + await _schedule_outages(session, hub)
+    )
 
 
 async def _map_outages(session: ClientSession, hub: Hub) -> list[Outage]:

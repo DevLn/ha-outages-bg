@@ -7,6 +7,7 @@ location itself is never sent anywhere.
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass
 import re
 from typing import Any
@@ -16,9 +17,15 @@ from aiohttp import ClientSession, ClientTimeout
 from .const import USER_AGENT
 from .matching import distance
 
-# "Райони на Столична община": 24 polygons, name in obns_cyr ("ВИТОША").
-DISTRICTS_URL = "https://api.sofiaplan.bg/datasets/350"
-DISTRICT_NAME = "obns_cyr"
+# Dataset URL and how to read a name from the properties of a feature.
+# "Райони на Столична община": 24 polygons, e.g. "ВИТОША".
+DISTRICTS = ("https://api.sofiaplan.bg/datasets/350", lambda p: p["obns_cyr"])
+# "Квартали на Столична община": 310 polygons, e.g. "КВ. КАРПУЗИЦА" with the prefix
+# repeated in prefname; the bare name is what other sources can be compared with.
+QUARTERS = (
+    "https://api.sofiaplan.bg/datasets/297",
+    lambda p: p["kvname"].removeprefix(p.get("prefname") or ""),
+)
 
 _TIMEOUT = ClientTimeout(total=60)
 _ROMAN = {"I": "1", "II": "2", "III": "3", "IV": "4", "V": "5"}
@@ -29,6 +36,7 @@ class Areas:
     """What a location is called in sources without geometry."""
 
     districts: tuple[str, ...] = ()  # административни райони within the large radius
+    quarters: tuple[str, ...] = ()  # квартали within the large radius
     keywords: tuple[str, ...] = ()  # extra names typed by the user
 
 
@@ -51,7 +59,11 @@ def name_in(name: str, text: str) -> bool:
 
 
 def names_within(
-    geojson: Any, name_key: str, latitude: float, longitude: float, radius: float
+    geojson: Any,
+    name_of: Callable[[dict[str, Any]], str],
+    latitude: float,
+    longitude: float,
+    radius: float,
 ) -> tuple[str, ...]:
     """Names of the GeoJSON polygons that contain the position or lie within the radius."""
     names = []
@@ -66,8 +78,9 @@ def names_within(
             tuple((p[0], p[1]) for p in ring) for polygon in polygons for ring in polygon
         )
         hit = distance(latitude, longitude, rings)
-        if hit and hit[0] <= radius:
-            names.append(str(feature["properties"][name_key]))
+        # Some quarters are named "---"; a name without letters cannot be compared.
+        if hit and hit[0] <= radius and norm(name := name_of(feature["properties"]).strip()):
+            names.append(name)
     return tuple(names)
 
 
