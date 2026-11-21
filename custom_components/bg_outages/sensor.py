@@ -27,7 +27,8 @@ async def async_setup_entry(
         async_add_entities(
             [
                 NextOutageSensor(hub, subentry, service, edge)
-                for service in hub.services(subentry.subentry_id)
+                for service, tiers in hub.services(subentry.subentry_id).items()
+                if TIER_HIGH in tiers
                 for edge in ("start", "end")
             ],
             config_subentry_id=subentry.subentry_id,

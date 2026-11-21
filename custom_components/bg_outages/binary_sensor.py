@@ -28,8 +28,8 @@ async def async_setup_entry(
         async_add_entities(
             [
                 OutageBinarySensor(hub, subentry, service, tier)
-                for service in hub.services(subentry.subentry_id)
-                for tier in hub.tiers(subentry.subentry_id)
+                for service, tiers in hub.services(subentry.subentry_id).items()
+                for tier in tiers
             ],
             config_subentry_id=subentry.subentry_id,
         )

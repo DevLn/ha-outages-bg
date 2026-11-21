@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
+import aiohttp
 import voluptuous as vol
 
 from homeassistant.config_entries import (
@@ -15,6 +16,8 @@ from homeassistant.config_entries import (
 )
 from homeassistant.const import CONF_LATITUDE, CONF_LOCATION, CONF_LONGITUDE, CONF_NAME
 from homeassistant.core import callback
+from homeassistant.data_entry_flow import AbortFlow
+from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.selector import (
     LocationSelector,
     LocationSelectorConfig,
@@ -28,19 +31,27 @@ from homeassistant.helpers.selector import (
 )
 
 from .const import (
+    CONF_BUILDING_ID,
+    CONF_CITY_ID,
+    CONF_DISTRICT_ID,
     CONF_KEYWORDS,
     CONF_NUMBER,
     CONF_PROVIDER,
     CONF_RADIUS_HIGH,
     CONF_RADIUS_LOW,
+    CONF_STREET_ID,
     CONF_TRACK_HOME,
     DEFAULT_RADIUS_HIGH,
     DEFAULT_RADIUS_LOW,
     DOMAIN,
+    SUBENTRY_A1,
     SUBENTRY_CUSTOMER,
     SUBENTRY_LOCATION,
 )
 from .coordinator import PROVIDERS, PROVIDERS_BY_KEY
+from .providers import ParseError, a1
+
+A1_SOFIA = 981  # the id of София in the city list of A1
 
 _RADIUS = NumberSelector(
     NumberSelectorConfig(
@@ -85,7 +96,103 @@ class BgOutagesConfigFlow(ConfigFlow, domain=DOMAIN):
         return {
             SUBENTRY_LOCATION: LocationSubentryFlow,
             SUBENTRY_CUSTOMER: CustomerNumberSubentryFlow,
+            SUBENTRY_A1: A1AddressSubentryFlow,
         }
+
+
+def _dropdown(options: list[tuple[Any, str]]) -> SelectSelector:
+    return SelectSelector(
+        SelectSelectorConfig(
+            options=[SelectOptionDict(value=str(value), label=label) for value, label in options],
+            mode=SelectSelectorMode.DROPDOWN,
+        )
+    )
+
+
+class A1AddressSubentryFlow(ConfigSubentryFlow):
+    """Pick an address from the lists of A1: city, then district and street, then building."""
+
+    def __init__(self) -> None:
+        self._name = ""
+        self._address: dict[str, int] = {}
+        self._buildings: list[dict[str, Any]] = []
+
+    async def _load(self, path: str, **params: int) -> list[dict[str, Any]]:
+        try:
+            data = await a1.async_get(async_get_clientsession(self.hass), path, **params)
+        except (aiohttp.ClientError, TimeoutError, ParseError) as err:
+            raise AbortFlow("cannot_connect") from err
+        if not isinstance(data, list):
+            raise AbortFlow("cannot_connect")
+        return data
+
+    async def async_step_user(
+        self, user_input: dict[str, Any] | None = None
+    ) -> SubentryFlowResult:
+        if user_input is not None:
+            self._name = user_input[CONF_NAME]
+            self._address = {CONF_CITY_ID: int(user_input[CONF_CITY_ID])}
+            return await self.async_step_address()
+        cities = await self._load("cities")
+        schema = vol.Schema(
+            {
+                vol.Required(CONF_NAME, default="A1"): str,
+                vol.Required(CONF_CITY_ID, default=str(A1_SOFIA)): _dropdown(
+                    [(c["id"], f"{c['name']} ({c['area_name']})") for c in cities]
+                ),
+            }
+        )
+        return self.async_show_form(step_id="user", data_schema=schema)
+
+    async def async_step_address(
+        self, user_input: dict[str, Any] | None = None
+    ) -> SubentryFlowResult:
+        errors: dict[str, str] = {}
+        if user_input is not None:
+            for key in (CONF_DISTRICT_ID, CONF_STREET_ID):
+                if user_input.get(key):
+                    self._address[key] = int(user_input[key])
+            if len(self._address) == 1:
+                errors["base"] = "district_or_street"
+            elif CONF_DISTRICT_ID in self._address:
+                self._buildings = await self._load(
+                    "buildings",
+                    cityId=self._address[CONF_CITY_ID],
+                    districtId=self._address[CONF_DISTRICT_ID],
+                )
+                if self._buildings:
+                    return await self.async_step_building()
+            if not errors:
+                return self._finish()
+        city = self._address[CONF_CITY_ID]
+        districts = await self._load("districts", cityId=city)
+        streets = await self._load("streets", cityId=city)
+        schema = vol.Schema(
+            {
+                vol.Optional(CONF_DISTRICT_ID): _dropdown([(d["id"], d["name"]) for d in districts]),
+                vol.Optional(CONF_STREET_ID): _dropdown([(s["id"], s["name"]) for s in streets]),
+            }
+        )
+        return self.async_show_form(step_id="address", data_schema=schema, errors=errors)
+
+    async def async_step_building(
+        self, user_input: dict[str, Any] | None = None
+    ) -> SubentryFlowResult:
+        if user_input is not None:
+            if user_input.get(CONF_BUILDING_ID):
+                self._address[CONF_BUILDING_ID] = int(user_input[CONF_BUILDING_ID])
+            return self._finish()
+        schema = vol.Schema(
+            {
+                vol.Optional(CONF_BUILDING_ID): _dropdown(
+                    [(b["id"], str(b["building_number"])) for b in self._buildings]
+                )
+            }
+        )
+        return self.async_show_form(step_id="building", data_schema=schema)
+
+    def _finish(self) -> SubentryFlowResult:
+        return self.async_create_entry(title=self._name, data=self._address)
 
 
 class CustomerNumberSubentryFlow(ConfigSubentryFlow):

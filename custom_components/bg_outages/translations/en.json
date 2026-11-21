@@ -70,6 +70,45 @@
         "already_configured": "This number is already added.",
         "reconfigure_successful": "Customer number updated."
       }
+    },
+    "a1_address": {
+      "entry_type": "A1 address",
+      "initiate_flow": {
+        "user": "Add A1 address"
+      },
+      "step": {
+        "user": {
+          "title": "A1 address",
+          "description": "A1 checks its fixed network by address, picked from its own lists. The choice is sent to A1 on every check.",
+          "data": {
+            "name": "Name",
+            "city_id": "City"
+          }
+        },
+        "address": {
+          "title": "District and street",
+          "description": "A district alone gives a low-tier (\"nearby\") warning. Add a street or a building for a high-tier one.",
+          "data": {
+            "district_id": "District",
+            "street_id": "Street"
+          }
+        },
+        "building": {
+          "title": "Building",
+          "data": {
+            "building_id": "Building"
+          },
+          "data_description": {
+            "building_id": "Optional. Buildings A1 lists for the district."
+          }
+        }
+      },
+      "error": {
+        "district_or_street": "Pick a district or a street."
+      },
+      "abort": {
+        "cannot_connect": "The A1 address lists could not be loaded. Try again later."
+      }
     }
   },
   "entity": {
@@ -91,6 +130,12 @@
       },
       "gas_outage_nearby": {
         "name": "Gas outage nearby"
+      },
+      "internet_outage": {
+        "name": "Internet outage"
+      },
+      "internet_outage_nearby": {
+        "name": "Internet outage nearby"
       }
     },
     "sensor": {
@@ -111,6 +156,12 @@
       },
       "gas_next_end": {
         "name": "Next gas outage end"
+      },
+      "internet_next_start": {
+        "name": "Next internet outage start"
+      },
+      "internet_next_end": {
+        "name": "Next internet outage end"
       }
     },
     "calendar": {

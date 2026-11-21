@@ -33,6 +33,7 @@ from .const import (
     CONF_TRACK_HOME,
     DOMAIN,
     STALE_AFTER_HOURS,
+    SUBENTRY_A1,
     SUBENTRY_CUSTOMER,
     SUBENTRY_LOCATION,
     TIER_HIGH,
@@ -40,11 +41,11 @@ from .const import (
 )
 from .matching import Location, Match, match
 from .models import Outage
-from .providers import ParseError, RateLimited, erm_zapad, overgas, sofiyska_voda
+from .providers import ParseError, RateLimited, a1, erm_zapad, overgas, sofiyska_voda
 
 _LOGGER = logging.getLogger(__name__)
 
-PROVIDERS: tuple[ModuleType, ...] = (erm_zapad, sofiyska_voda, overgas)
+PROVIDERS: tuple[ModuleType, ...] = (erm_zapad, sofiyska_voda, overgas, a1)
 PROVIDERS_BY_KEY = {p.KEY: p for p in PROVIDERS}
 
 type BgOutagesConfigEntry = ConfigEntry[Hub]
@@ -162,6 +163,10 @@ class Hub:
             s.subentry_id: (s.data[CONF_PROVIDER], s.data[CONF_NUMBER])
             for s in entry.get_subentries_of_type(SUBENTRY_CUSTOMER)
         }
+        # A1 address ids by subentry.
+        self.a1_addresses: dict[str, dict[str, Any]] = {
+            s.subentry_id: dict(s.data) for s in entry.get_subentries_of_type(SUBENTRY_A1)
+        }
         self._listeners: list[CALLBACK_TYPE] = []
         self._matches: dict[str, list[Match]] = {}
         self._area_store: Store[dict[str, dict[str, list[str]]]] = Store(
@@ -277,15 +282,20 @@ class Hub:
         """Subentry id -> customer number, for one provider."""
         return {sid: number for sid, (key, number) in self.customers.items() if key == provider}
 
-    def services(self, subentry_id: str) -> list[str]:
-        """Services a subentry gets entities for."""
-        if subentry_id in self.customers:
-            return [PROVIDERS_BY_KEY[self.customers[subentry_id][0]].SERVICE]
-        return list(dict.fromkeys(p.SERVICE for p in PROVIDERS))
+    def addresses(self, provider: str) -> dict[str, dict[str, Any]]:
+        """Subentry id -> address ids, for one provider."""
+        return self.a1_addresses if provider == a1.KEY else {}
 
-    def tiers(self, subentry_id: str) -> tuple[str, ...]:
-        """A customer number is exact, so it has no "nearby" tier."""
-        return (TIER_HIGH,) if subentry_id in self.customers else (TIER_HIGH, TIER_LOW)
+    def services(self, subentry_id: str) -> dict[str, tuple[str, ...]]:
+        """The services a subentry gets entities for, and the tiers each can reach."""
+        both = (TIER_HIGH, TIER_LOW)
+        if subentry_id in self.customers:
+            # A customer number is exact, so it has no "nearby" tier.
+            return {PROVIDERS_BY_KEY[self.customers[subentry_id][0]].SERVICE: (TIER_HIGH,)}
+        if subentry_id in self.a1_addresses:
+            exact = a1.is_exact(self.a1_addresses[subentry_id])
+            return {a1.SERVICE: both if exact else (TIER_LOW,)}
+        return {p.SERVICE: both for p in PROVIDERS if not getattr(p, "SUBENTRY_ONLY", False)}
 
     def has_data(self, service: str) -> bool:
         """True while a recent enough snapshot exists for the service."""
