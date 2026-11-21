@@ -48,7 +48,8 @@ variables:
     {{ {'power': 'Ток', 'water': 'Вода', 'gas': 'Газ', 'internet': 'Интернет',
         'traffic': 'Движение'}.get(outage.service, outage.service) }}
   what: >-
-    {% if outage.event_type == 'cancelled' %}отменено спиране
+    {% if outage.service == 'traffic' %}ремонт или промяна
+    {%- elif outage.event_type == 'cancelled' %}отменено спиране
     {%- elif outage.event_type == 'updated' %}промяна в спиране
     {%- elif outage.kind == 'planned' %}планирано спиране
     {%- else %}авария{% endif %}

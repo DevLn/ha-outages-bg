@@ -39,7 +39,12 @@ def auto_enable_custom_integrations(enable_custom_integrations):
 @pytest.fixture
 def snapshots():
     """What each provider returns on its next fetch, instead of real requests."""
-    data: dict[str, list] = {"erm_zapad": [], "sofiyska_voda": [], "overgas": []}
+    data: dict[str, list] = {
+        "erm_zapad": [],
+        "sofiyska_voda": [],
+        "overgas": [],
+        "sofia_bg": [],
+    }
     patches = [
         patch(
             f"custom_components.bg_outages.providers.{key}.async_fetch",

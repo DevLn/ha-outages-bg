@@ -32,7 +32,7 @@
             "track_home": "When on, the pin below is ignored and the location moves with Home Assistant's home.",
             "radius_high": "An outage this close to the location counts as affecting it.",
             "radius_low": "An outage this close to the location counts as nearby.",
-            "keywords": "Optional, comma-separated: district, quarter or village names as providers write them. Used where a source names an area instead of giving coordinates. In Sofia the district is found automatically."
+            "keywords": "Optional, comma-separated: district, quarter, village or street names as sources write them. Used where a source names a place instead of giving coordinates: ERM Zapad schedules and the sofia.bg road works feed. In Sofia the district and quarter are found automatically."
           }
         }
       },
@@ -136,6 +136,9 @@
       },
       "internet_outage_nearby": {
         "name": "Internet outage nearby"
+      },
+      "traffic_outage_nearby": {
+        "name": "Road works and traffic changes nearby"
       }
     },
     "sensor": {

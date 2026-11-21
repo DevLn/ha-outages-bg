@@ -28,6 +28,7 @@ SERVICE_WATER = "water"
 SERVICE_GAS = "gas"
 SERVICE_POWER = "power"
 SERVICE_INTERNET = "internet"
+SERVICE_TRAFFIC = "traffic"
 
 KIND_OUTAGE = "outage"
 KIND_PLANNED = "planned"
@@ -53,6 +54,7 @@ LABELS = {
         SERVICE_GAS: "Газ",
         SERVICE_POWER: "Ток",
         SERVICE_INTERNET: "Интернет",
+        SERVICE_TRAFFIC: "Движение",
         KIND_OUTAGE: "авария",
         KIND_PLANNED: "планирано спиране",
         TIER_LOW: "наблизо",
@@ -62,6 +64,7 @@ LABELS = {
         SERVICE_GAS: "Gas",
         SERVICE_POWER: "Power",
         SERVICE_INTERNET: "Internet",
+        SERVICE_TRAFFIC: "Traffic",
         KIND_OUTAGE: "outage",
         KIND_PLANNED: "planned work",
         TIER_LOW: "nearby",

@@ -41,11 +41,19 @@ from .const import (
 )
 from .matching import Location, Match, match
 from .models import Outage
-from .providers import ParseError, RateLimited, a1, erm_zapad, overgas, sofiyska_voda
+from .providers import (
+    ParseError,
+    RateLimited,
+    a1,
+    erm_zapad,
+    overgas,
+    sofia_bg,
+    sofiyska_voda,
+)
 
 _LOGGER = logging.getLogger(__name__)
 
-PROVIDERS: tuple[ModuleType, ...] = (erm_zapad, sofiyska_voda, overgas, a1)
+PROVIDERS: tuple[ModuleType, ...] = (erm_zapad, sofiyska_voda, overgas, a1, sofia_bg)
 PROVIDERS_BY_KEY = {p.KEY: p for p in PROVIDERS}
 
 type BgOutagesConfigEntry = ConfigEntry[Hub]
@@ -295,7 +303,11 @@ class Hub:
         if subentry_id in self.a1_addresses:
             exact = a1.is_exact(self.a1_addresses[subentry_id])
             return {a1.SERVICE: both if exact else (TIER_LOW,)}
-        return {p.SERVICE: both for p in PROVIDERS if not getattr(p, "SUBENTRY_ONLY", False)}
+        return {
+            p.SERVICE: getattr(p, "TIERS", both)
+            for p in PROVIDERS
+            if not getattr(p, "SUBENTRY_ONLY", False)
+        }
 
     def has_data(self, service: str) -> bool:
         """True while a recent enough snapshot exists for the service."""
