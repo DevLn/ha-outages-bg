@@ -13,15 +13,19 @@ import aiohttp
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import CONF_LATITUDE, CONF_LONGITUDE, EVENT_CORE_CONFIG_UPDATE
 from homeassistant.core import CALLBACK_TYPE, Event, HomeAssistant, callback
+from homeassistant.helpers import issue_registry as ir
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.event import async_track_time_interval
+from homeassistant.helpers.storage import Store
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
+from homeassistant.util import dt as dt_util
 
 from .const import (
     CONF_RADIUS_HIGH,
     CONF_RADIUS_LOW,
     CONF_TRACK_HOME,
     DOMAIN,
+    STALE_AFTER_HOURS,
     SUBENTRY_LOCATION,
 )
 from .matching import Location, Match, match
@@ -50,14 +54,53 @@ class ProviderCoordinator(DataUpdateCoordinator[list[Outage]]):
             update_interval=provider.INTERVAL * random.uniform(0.9, 1.1),
         )
         self.provider = provider
+        self.last_success: datetime | None = None
+        self._store: Store[dict] = Store(hass, 1, f"{DOMAIN}.{provider.KEY}")
+        self._issue_id = f"parser_broken_{provider.KEY}"
+
+    async def async_restore(self) -> None:
+        """Start from the last good snapshot, so alerts survive a restart."""
+        try:
+            if stored := await self._store.async_load():
+                self.data = [Outage.from_dict(o) for o in stored["outages"]]
+                self.last_success = dt_util.parse_datetime(stored["fetched"])
+        except Exception:  # noqa: BLE001 - a bad cache must never block setup
+            _LOGGER.debug("Ignoring stored %s snapshot", self.provider.KEY, exc_info=True)
+
+    @property
+    def fresh(self) -> bool:
+        """A snapshot exists and is recent enough to stand in for the provider."""
+        return self.last_success is not None and (
+            dt_util.utcnow() - self.last_success < timedelta(hours=STALE_AFTER_HOURS)
+        )
 
     async def _async_update_data(self) -> list[Outage]:
         try:
-            return await self.provider.async_fetch(async_get_clientsession(self.hass))
+            outages = await self.provider.async_fetch(async_get_clientsession(self.hass))
         except ParseError as err:
+            # A changed format must be visible, not read as "no outages".
+            ir.async_create_issue(
+                self.hass,
+                DOMAIN,
+                self._issue_id,
+                is_fixable=False,
+                severity=ir.IssueSeverity.WARNING,
+                translation_key="parser_broken",
+                translation_placeholders={"provider": self.provider.NAME},
+            )
             raise UpdateFailed(f"{self.provider.NAME}: unrecognised response: {err}") from err
         except (aiohttp.ClientError, TimeoutError) as err:
             raise UpdateFailed(f"{self.provider.NAME}: {err!r}") from err
+        ir.async_delete_issue(self.hass, DOMAIN, self._issue_id)
+        self.last_success = dt_util.utcnow()
+        self._store.async_delay_save(
+            lambda: {
+                "fetched": self.last_success.isoformat(),
+                "outages": [o.as_dict() for o in outages],
+            },
+            10,
+        )
+        return outages
 
 
 class Hub:
@@ -88,10 +131,11 @@ class Hub:
         self._listeners: list[CALLBACK_TYPE] = []
         self._matches: dict[str, list[Match]] = {}
 
-    def async_start(self) -> None:
+    async def async_start(self) -> None:
         """Start polling. The first fetch runs in the background so setup never waits."""
         entry = self.entry
         for coordinator in self.coordinators.values():
+            await coordinator.async_restore()
             entry.async_on_unload(coordinator.async_add_listener(self._data_updated))
             entry.async_create_background_task(
                 self.hass, coordinator.async_refresh(), coordinator.name
@@ -130,12 +174,12 @@ class Hub:
         """Services a subentry gets entities for."""
         return list(dict.fromkeys(p.SERVICE for p in PROVIDERS))
 
-    def has_data(self, service: str | None = None) -> bool:
-        """True once a snapshot exists for the service (or for anything at all)."""
+    def has_data(self, service: str) -> bool:
+        """True while a recent enough snapshot exists for the service."""
         return any(
-            c.data is not None
+            c.fresh
             for c in self.coordinators.values()
-            if service is None or c.provider.SERVICE == service
+            if c.provider.SERVICE == service
         )
 
     def matches(self, subentry_id: str) -> list[Match]:

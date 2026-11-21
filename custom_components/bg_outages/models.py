@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from datetime import datetime, timedelta
+from typing import Any
 
 # A record without an end is treated as over this long after it starts.
 OPEN_ENDED = timedelta(hours=24)
@@ -41,3 +42,23 @@ class Outage:
 
     def is_active(self, now: datetime) -> bool:
         return (self.start is None or self.start <= now) and not self.is_over(now)
+
+    def as_dict(self) -> dict[str, Any]:
+        """JSON-friendly form for storage and diagnostics."""
+        return {
+            **asdict(self),
+            "start": self.start.isoformat() if self.start else None,
+            "end": self.end.isoformat() if self.end else None,
+        }
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> Outage:
+        return cls(
+            **{
+                **data,
+                "start": datetime.fromisoformat(data["start"]) if data["start"] else None,
+                "end": datetime.fromisoformat(data["end"]) if data["end"] else None,
+                "rings": tuple(tuple((x, y) for x, y in ring) for ring in data["rings"]),
+                "points": tuple((x, y) for x, y in data["points"]),
+            }
+        )

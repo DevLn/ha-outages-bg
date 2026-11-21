@@ -12,6 +12,9 @@ CONF_RADIUS_LOW = "radius_low"
 DEFAULT_RADIUS_HIGH = 50
 DEFAULT_RADIUS_LOW = 500
 
+# How long the last good snapshot stands in while a provider cannot be reached.
+STALE_AFTER_HOURS = 12
+
 SERVICE_WATER = "water"
 SERVICE_GAS = "gas"
 

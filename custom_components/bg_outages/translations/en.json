@@ -90,5 +90,11 @@
         }
       }
     }
+  },
+  "issues": {
+    "parser_broken": {
+      "title": "{provider}: the response format changed",
+      "description": "The answer from {provider} was not recognised, so its outages cannot be read. The last good data is kept for up to 12 hours. Check for an update of the integration; the problem clears itself once a response is read again."
+    }
   }
 }
