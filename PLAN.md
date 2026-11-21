@@ -87,7 +87,8 @@
 
 ### При публикуване
 
-- [ ] `hacs.json`, издания в GitHub, папка `brand/`.
+- [x] `hacs.json` и папка `brand/`.
+- [ ] Издания в GitHub. Чака качването на хранилището: тогава се попълват и `codeowners`, `documentation` и `issue_tracker` в `manifest.json` (сега сочат към `OWNER/ha-outages`).
 - [ ] CI с `hassfest` и `hacs/action`.
 - [ ] README с бележка, че интеграцията е неофициална и ползва недокументирани крайни точки.
 

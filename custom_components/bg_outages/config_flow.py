@@ -169,7 +169,9 @@ class A1AddressSubentryFlow(ConfigSubentryFlow):
         streets = await self._load("streets", cityId=city)
         schema = vol.Schema(
             {
-                vol.Optional(CONF_DISTRICT_ID): _dropdown([(d["id"], d["name"]) for d in districts]),
+                vol.Optional(CONF_DISTRICT_ID): _dropdown(
+                    [(d["id"], d["name"]) for d in districts]
+                ),
                 vol.Optional(CONF_STREET_ID): _dropdown([(s["id"], s["name"]) for s in streets]),
             }
         )
