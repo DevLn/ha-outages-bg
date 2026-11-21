@@ -52,14 +52,14 @@
       "step": {
         "user": {
           "title": "Customer number",
-          "description": "A provider is asked about this number directly, which is exact for its address. The number is sent only to that provider.",
+          "description": "A check by number is exact for its address.",
           "data": {
             "name": "Name",
             "provider": "Provider",
             "number": "Customer number"
           },
           "data_description": {
-            "number": "ERM Zapad: the 12-digit client number from the left side of the invoice. A mistyped number cannot be detected; it simply never reports an outage."
+            "number": "ERM Zapad: the 12-digit client number from the left side of the invoice; it is sent to ERM Zapad, and a mistyped number cannot be detected, it simply never reports an outage. Overgas: the subscriber number from the invoice; it is compared on this machine with the affected parcels and is not sent anywhere."
           }
         }
       },

@@ -3,10 +3,14 @@
 from datetime import datetime
 import json
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
-from custom_components.bg_outages.providers import SOFIA, ParseError
+from homeassistant.core import HomeAssistant
+from homeassistant.helpers.aiohttp_client import async_get_clientsession
+
+from custom_components.bg_outages.providers import SOFIA, ParseError, overgas
 from custom_components.bg_outages.providers.overgas import parse
 
 SAMPLES = Path(__file__).parent.parent / "samples" / "overgas"
@@ -79,6 +83,45 @@ def test_actual_restore_time_wins() -> None:
     layers[1]["features"] = [feature(started, None, restoretime=started + 600_000)]
     (outage,) = [o for o in parse(layers) if o.start.year == 2026 and o.start.day != 9]
     assert (outage.end - outage.start).total_seconds() == 600
+
+
+def test_own_subscriber_number_is_matched_locally() -> None:
+    started = 1795600800000
+    layers = load()
+    layers[1]["features"] = [
+        feature(started, {"x": 23.3, "y": 42.7}, consumernumber="0012345"),
+        feature(started, {"x": 23.4, "y": 42.8}, consumernumber="99999", objectid=2),
+    ]
+    numbers = {"mine": "12345", "other": "777"}
+    bound = [o for o in parse(layers, numbers) if o.subentry_id]
+    (hit,) = bound
+    assert (hit.subentry_id, hit.reason, hit.max_tier) == ("mine", "customer_number", "high")
+    assert hit.kind == "outage" and hit.source_id == f"outage-19-{started}-mine"
+    assert not hit.points and not hit.rings
+    # Nothing that is kept holds a subscriber number, ours or anyone else's.
+    kept = str([o.as_dict() for o in parse(layers, numbers)])
+    assert "12345" not in kept and "99999" not in kept
+    # Without configured numbers the same parcels are plain points.
+    assert not [o for o in parse(layers) if o.subentry_id]
+
+
+async def test_subscriber_numbers_are_fetched_only_when_needed(
+    hass: HomeAssistant, aioclient_mock
+) -> None:
+    for layer, data in load().items():
+        aioclient_mock.get(f"{overgas.BASE_URL}/{layer}/query", json=data)
+    session = async_get_clientsession(hass)
+
+    def fields() -> dict[str, bool]:
+        calls = aioclient_mock.mock_calls[-4:]
+        return {
+            c[1].path.split("/")[-2]: "consumernumber" in c[1].query["outFields"] for c in calls
+        }
+
+    await overgas.async_fetch(session, SimpleNamespace(customer_numbers=lambda key: {}))
+    assert fields() == {"0": False, "1": False, "2": False, "3": False}
+    await overgas.async_fetch(session, SimpleNamespace(customer_numbers=lambda key: {"s": "1"}))
+    assert fields() == {"0": True, "1": True, "2": False, "3": False}
 
 
 def test_unknown_format_raises() -> None:

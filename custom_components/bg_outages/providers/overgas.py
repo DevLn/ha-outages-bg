@@ -3,11 +3,12 @@
 from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
+import re
 from typing import Any
 
 from aiohttp import ClientSession
 
-from ..const import KIND_OUTAGE, KIND_PLANNED, SERVICE_GAS
+from ..const import KIND_OUTAGE, KIND_PLANNED, REASON_CUSTOMER_NUMBER, SERVICE_GAS
 from ..models import Outage
 from . import SOFIA, ParseError, arcgis
 
@@ -27,6 +28,15 @@ FIELDS = (
     "objectid,servicecenter,interruptiondescription,"
     "interruptiontime,expectedrestoretime,restoretime"
 )
+# Only the parcel layers carry the subscriber number ("Абонатен номер", free text).
+PARCEL_LAYERS = (0, 1)
+NUMBER_FIELD = "consumernumber"
+CUSTOMER_NUMBER_RE = re.compile(r"\S{1,50}")
+
+
+def _same_number(a: Any, b: str) -> bool:
+    """Subscriber numbers compared without case and leading zeros."""
+    return str(a or "").strip().lstrip("0").casefold() == b.strip().lstrip("0").casefold()
 
 
 def _when(epoch_ms: Any) -> datetime | None:
@@ -36,14 +46,19 @@ def _when(epoch_ms: Any) -> datetime | None:
     return datetime.fromtimestamp(epoch_ms / 1000, UTC).replace(tzinfo=SOFIA)
 
 
-def parse(layers: dict[int, Any]) -> list[Outage]:
+def parse(layers: dict[int, Any], numbers: dict[str, str] | None = None) -> list[Outage]:
     """Query responses by layer -> one outage per interruption.
 
     A parcel layer has one point per affected customer and a zone layer may split one
     interruption into several polygons, so features are merged by kind, service centre
     and start time. The layers share no interruption id; the grouping is inferred.
+
+    numbers maps subentry ids to subscriber numbers. A parcel with one of them also
+    yields an outage bound to that subentry. The comparison happens here, so no number
+    is sent anywhere, and the numbers of other subscribers are dropped with the response.
     """
     groups: dict[str, dict[str, Any]] = {}
+    hits: dict[tuple[str, str], str] = {}
     for layer, data in layers.items():
         kind = LAYERS[layer]
         for attrs, geometry in arcgis.features(data):
@@ -64,6 +79,9 @@ def parse(layers: dict[int, Any]) -> list[Outage]:
             # Emergency zones often come without geometry; they then match no location.
             group["rings"].extend(arcgis.rings(geometry))
             group["points"].extend(arcgis.point(geometry))
+            for subentry_id, number in (numbers or {}).items():
+                if _same_number(attrs.get(NUMBER_FIELD), number):
+                    hits[key, subentry_id] = key
     outages = []
     for key, group in groups.items():
         ends = [end for end in group["ends"] if end is not None]
@@ -81,14 +99,38 @@ def parse(layers: dict[int, Any]) -> list[Outage]:
                 points=tuple(group["points"]),
             )
         )
+    for (key, subentry_id), _ in hits.items():
+        group = groups[key]
+        ends = [end for end in group["ends"] if end is not None]
+        outages.append(
+            Outage(
+                provider=KEY,
+                service=SERVICE,
+                kind=group["kind"],
+                source_id=f"{key}-{subentry_id}",
+                start=group["start"],
+                end=max(ends) if ends else None,
+                description="; ".join(dict.fromkeys(filter(None, group["texts"]))),
+                source_url=SOURCE_URL,
+                subentry_id=subentry_id,
+                reason=REASON_CUSTOMER_NUMBER,
+            )
+        )
     return outages
 
 
 async def async_fetch(session: ClientSession, hub: Any = None) -> list[Outage]:
     """Snapshot of the four interruption layers."""
+    numbers = hub.customer_numbers(KEY) if hub else {}
     return parse(
         {
-            layer: await arcgis.async_query(session, f"{BASE_URL}/{layer}", FIELDS)
+            layer: await arcgis.async_query(
+                session,
+                f"{BASE_URL}/{layer}",
+                # Subscriber numbers are fetched only when there is one to look for.
+                f"{FIELDS},{NUMBER_FIELD}" if numbers and layer in PARCEL_LAYERS else FIELDS,
+            )
             for layer in LAYERS
-        }
+        },
+        numbers,
     )
