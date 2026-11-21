@@ -24,22 +24,26 @@ Home Assistant is POSIX-only. To run the tests on Windows, drop stub `fcntl.py` 
 - [PLAN.md](PLAN.md): decisions, requirements, phases with checkboxes and open questions. This is the source of truth. Tick boxes and close questions as work lands.
 - [reports/HA интеграция за комунални спирания.md](reports/HA%20интеграция%20за%20комунални%20спирания.md): endpoints, evidence, time-format table, risks, 2026 HA platform notes.
 - `research_notes/.../*.md`: raw per-source notes (ERM Zapad, Sofiyska voda, Overgaz/other sources, existing projects, HA architecture). Read the relevant one before implementing a provider.
-- `samples/erm_zapad/`: live `action=draw` responses (dense points, events without points, empty). The files start with a UTF-8 BOM, as the live API does.
+- `samples/<provider>/`: live responses recorded on 2026-11-21, used as test fixtures. The ERM Zapad `draw` files start with a UTF-8 BOM, as the live API does. Samples are trimmed of anything personal or secret (staff logins, editor names, a session id, a map key); keep it that way when re-recording.
 
 Project docs are written in Bulgarian. Keep them that way.
 
-## Target architecture (from PLAN.md)
+## Architecture
 
 A Home Assistant custom integration, domain `bg_outages` (working name), that alerts on outages (аварии) and planned works (ремонти) for power, water, gas and internet.
 
-- **One config entry with subentries:** `location` subentries (the first has `track_home` and follows HA's home location if it changes) and `customer_number` subentries.
-- **One coordinator per provider.** It fetches the city-wide snapshot once and matches it locally against every location. Home coordinates are never sent to a provider.
-- **Every poll replaces state with the full fresh snapshot.** Outage details change over time, so there is no "already seen" list. New, updated and cancelled outages come from diffing snapshots.
-- **Common outage record:** provider, service, kind (outage/planned), start, end, description, geometry (polygons, points or none), area text, source URL, source ID.
-- **Two-tier matching:** high ("affects us") and low ("nearby"), with per-location radii defaulting to 50 m and 500 m. Distance is to the nearest point or polygon edge, computed in pure Python. Reason and distance are exposed as attributes.
+- **One config entry with subentries:** `location` (the first has `track_home` and reads HA's home coordinates at runtime; a moved home reloads the entry), `customer_number` (ERM Zapad, Overgas) and `a1_address`. Each subentry is one device. Subentry flows call `async_update_and_abort`; the entry's update listener does the reload.
+- **One coordinator per provider** (`coordinator.py`). `ProviderCoordinator` fetches a snapshot; `Hub` matches all snapshots against all subentries and is what entities listen to. Entities re-evaluate every minute, because outages start and end between polls.
+- **Every poll replaces state with the full fresh snapshot.** There is no "already seen" list. The event entity diffs consecutive snapshots into new, updated and cancelled; a provider's first snapshot (or the one restored from `Store`) is the baseline and fires nothing.
+- **Common outage record** (`models.py`): provider, service, kind, start, end, description, area, source URL, source id, polygon rings, points. Three extras carry the non-geometric cases: `max_tier` caps the tier, `live` marks sources that list only what runs right now (the record then outlives its estimated end), and `subentry_id` plus `reason` bind a record to one subentry.
+- **Two ways to match** (`Hub.matches`). A record without `subentry_id` is matched by geometry (`matching.py`): high within the small radius, low within the large one, distance to the nearest point or polygon edge in pure Python. A bound record matches only its subentry at `max_tier`. Providers do their own text matching and emit bound records: ERM Zapad schedule rows and sofia.bg feed titles by area name, client number hits, A1 alarms.
+- **Area names** (`areas.py`): the districts and quarters around a location come from Sofiaplan polygons, downloaded whole and tested locally, cached in `Store` under a hash of the position. Districts found this way select only `SOF…` municipality codes at ERM Zapad.
+- **Providers** (`providers/*.py`) are plain modules with `KEY`, `NAME`, `SERVICE`, `INTERVAL` and `async_fetch(session, hub)`, registered in `coordinator.PROVIDERS`. Optional attributes: `CUSTOMER_NUMBER_RE` (accepts customer numbers), `SUBENTRY_ONLY` (no entities on locations), `TIERS`, `interval(hub)`. Each has a pure `parse…` function that tests feed with recorded samples.
 - **No external dependencies** (`"requirements": []`): stdlib plus HA's shared aiohttp session. Minimum HA version is 2026.8.
-- **Resilience:** keep the last good data in `Store` to survive restarts. If a parser doesn't recognise a response, raise a Repairs issue and never return an empty list.
-- **Entities:** per location × service, a binary sensor (high), a binary sensor "nearby" (low), and next-outage start/end sensors. Per location, a calendar and an event entity (new/updated/cancelled). Notifications come from a blueprint.
+- **Resilience:** the last good snapshot is kept in `Store` and stands in for up to 12 hours. A parser that does not recognise a response raises `ParseError`, which becomes a Repairs issue; it never returns an empty list.
+- **Notifications** come from the blueprint in `blueprints/`, triggered by the event entities.
+
+Phase 0 of the plan, GTFS-Realtime and the GitHub release are not done; see PLAN.md.
 
 ## Provider gotchas
 
@@ -67,14 +71,16 @@ Time normalisation is where most bugs will be. Each source differs:
 Other gotchas:
 
 - Records linger after they end: about 9 days at Sofiyska voda, up to 2 years at Overgaz. Filter by time, not by status.
-- ERM Zapad has a rate limit of roughly 100 requests (the response is `tomuch`); the window is unknown. Budget requests, add ±10% jitter, and never poll ERM in parallel with `ws-bg-power-outages` on the same network.
+- ERM Zapad has a rate limit of roughly 100 requests (the response is `tomuch`); the window is unknown. The provider assumes 100 a day: `BUDGET`, `BUDGET_WINDOW` and the derived poll interval in `providers/erm_zapad.py` are the knobs. Every new ERM request must go through `_request`, which counts it. Never poll ERM in parallel with `ws-bg-power-outages` on the same network.
+- A municipality name is not unique: община Искър near Pleven shares its name with Sofia's район Искър.
 - Keep base URLs as constants and follow redirects. Hosts have moved before.
 
 ## HA 2026 platform rules
 
 - Don't combine `add_update_listener` with `async_update_reload_and_abort`. This is deprecated since 2026.6 and an error from 2026.12.
 - From 2026.11, entities that implement `async_added_to_hass` must also implement `async_entity_id_changed`.
-- Tests will use `pytest-homeassistant-custom-component` 0.13.375, which requires HA 2026.10.4 and Python 3.14 or newer. CI: `hassfest` and `hacs/action`.
+- Tests use `pytest-homeassistant-custom-component` 0.13.375, which requires HA 2026.10.4 and Python 3.14 or newer. CI: `hassfest`, `hacs/action` and the tests.
+- The test HTTP mock answers with the first registered matcher whose query string is a subset of the request, so register the most specific URL first.
 
 ## Privacy
 
@@ -84,5 +90,6 @@ Other gotchas:
 
 ## Samples and licensing
 
-- Record the first real outage near home for each service as a test sample.
-- ERM Zapad parsers, request scheduling and `tomuch` handling are to be ported from wildsystems (MIT, so keep the licence notice). Recipes and samples from oboapp are Unlicense.
+- Record the first real outage near home for each service as a test sample. Until then these paths are untested against live data: a positive `viewitn_plan` answer, Overgas parcel points and subscriber numbers, A1 at building level.
+- The ERM Zapad parsers and the PDF text extractor are ported from wildsystems (MIT); keep the notice in `providers/erm_zapad_LICENSE.txt` and in the module docstrings. Recipes from oboapp are Unlicense.
+- The repository itself has no LICENSE file yet; the owner has to choose one before publishing.
