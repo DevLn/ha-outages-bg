@@ -1,0 +1,43 @@
+"""The common outage record every provider returns."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from datetime import datetime, timedelta
+
+# A record without an end is treated as over this long after it starts.
+OPEN_ENDED = timedelta(hours=24)
+
+Point = tuple[float, float]  # (longitude, latitude), WGS84
+
+
+@dataclass(frozen=True, slots=True)
+class Outage:
+    provider: str
+    service: str
+    kind: str  # KIND_OUTAGE or KIND_PLANNED
+    source_id: str
+    start: datetime | None  # timezone-aware
+    end: datetime | None
+    description: str = ""
+    area: str = ""
+    source_url: str = ""
+    # Polygon rings of the affected zone. A point is inside when it is inside an odd
+    # number of rings, which covers holes and multi-part polygons alike.
+    rings: tuple[tuple[Point, ...], ...] = ()
+    points: tuple[Point, ...] = ()
+
+    @property
+    def key(self) -> str:
+        """Identity of the record across snapshots."""
+        return f"{self.provider}:{self.source_id}"
+
+    def is_over(self, now: datetime) -> bool:
+        """Filter by time, not by the source's status: records linger after they end."""
+        end = self.end
+        if end is None and self.start is not None:
+            end = self.start + OPEN_ENDED
+        return end is not None and end <= now
+
+    def is_active(self, now: datetime) -> bool:
+        return (self.start is None or self.start <= now) and not self.is_over(now)

@@ -11,3 +11,16 @@ CONF_RADIUS_LOW = "radius_low"
 # Starting values; tune per location after the first real outages.
 DEFAULT_RADIUS_HIGH = 50
 DEFAULT_RADIUS_LOW = 500
+
+SERVICE_WATER = "water"
+SERVICE_GAS = "gas"
+
+KIND_OUTAGE = "outage"
+KIND_PLANNED = "planned"
+
+TIER_HIGH = "high"
+TIER_LOW = "low"
+
+REASON_INSIDE_AREA = "inside_area"
+REASON_NEAR_AREA = "near_area"
+REASON_NEAR_POINT = "near_point"
