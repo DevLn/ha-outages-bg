@@ -76,7 +76,7 @@ def test_unrecognised_answer_raises_without_leaking_the_number() -> None:
     assert "123456789012" not in str(err.value) and "32ZAB" not in str(err.value)
 
 
-async def test_running_check_every_poll_and_plan_every_three_hours(
+async def test_running_check_every_poll_and_plan_every_six_hours(
     hass: HomeAssistant, aioclient_mock, freezer: FrozenDateTimeFactory
 ) -> None:
     answers = {"viewitn": OUTAGE, "viewitn_plan": NO_PLAN}
@@ -96,7 +96,7 @@ async def test_running_check_every_poll_and_plan_every_three_hours(
     await erm_zapad.async_fetch(session, hub)
     assert [c[2]["action"] for c in aioclient_mock.mock_calls][2:] == ["viewitn"]
 
-    freezer.tick(timedelta(hours=3, minutes=1))
+    freezer.tick(timedelta(hours=6, minutes=1))
     await erm_zapad.async_fetch(session, hub)
     assert [c[2]["action"] for c in aioclient_mock.mock_calls][3:] == ["viewitn", "viewitn_plan"]
 

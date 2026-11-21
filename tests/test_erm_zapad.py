@@ -40,7 +40,7 @@ class StubHub:
         self.hass = hass
         self._areas = Areas(**names)
         self._numbers = numbers or {}
-        self.coordinators = {erm_zapad.KEY: SimpleNamespace(cache={})}
+        self.coordinators = {erm_zapad.KEY: SimpleNamespace(cache={}, data=None)}
 
     async def async_areas(self) -> dict[str, Areas]:
         return {"loc": self._areas}

@@ -25,16 +25,43 @@ def test_poll_interval_follows_the_daily_budget() -> None:
         hub = StubHub(numbers={str(i): NUMBER for i in range(count)})
         return round(erm_zapad.interval(hub) / timedelta(minutes=1))
 
-    # Locations only: the page every half hour, 48 + 16 requests a day.
+    # Locations only: the page every half hour.
     assert minutes(0) == 30
-    # Each client number costs a check per poll, so polls are spaced out to fit 90 a day.
-    assert minutes(1) == 44
-    assert minutes(3) == 115
-    for count in (0, 1, 3, 8):
-        hub = StubHub(numbers={str(i): NUMBER for i in range(count)})
-        polls = timedelta(days=1) / erm_zapad.interval(hub)
-        per_day = polls * (count + 1) + count * 8 + 16
-        assert per_day <= erm_zapad.BUDGET + 0.01
+    # Each client number costs a check per poll, so polls are spaced out to fit the budget.
+    assert minutes(1) == 35
+    assert minutes(2) == 57
+    assert minutes(3) == 77
+
+
+async def test_a_day_rests_at_night_and_reads_the_planned_side_three_times(
+    hass: HomeAssistant, aioclient_mock, freezer: FrozenDateTimeFactory
+) -> None:
+    mock_erm(
+        aioclient_mock,
+        viewitn=NO_OUTAGE,
+        viewitn_plan=NO_PLAN,
+        showpdf=sample("showpdf_head_2026-11-21.html"),
+        showdocid=(SAMPLES / "plan_2026-11-23.pdf").read_bytes(),
+    )
+    session = async_get_clientsession(hass)
+    # The whole regular load: a client number, the page, the schedules.
+    hub = StubHub(hass, numbers={"sub": NUMBER}, districts=("ВИТОША",), quarters=("КНЯЖЕВО",))
+    coordinator = hub.coordinators[erm_zapad.KEY]
+    coordinator.data = []  # the evening's snapshot
+    step = erm_zapad.interval(hub)
+
+    freezer.move_to(datetime(2026, 11, 22, 0, 0, tzinfo=SOFIA))
+    while (now := datetime.now(SOFIA)).day == 22:
+        coordinator.data = await erm_zapad.async_fetch(session, hub)
+        if now.hour < erm_zapad.NIGHT_END:
+            assert aioclient_mock.call_count == 0
+        freezer.tick(step)
+
+    day = actions(aioclient_mock)
+    assert day.count("viewitn_plan") == day.count("showpdf") == 3
+    # No page was refused: the day fits under the part of the budget open to it.
+    assert day.count("GET") == day.count("viewitn") > 30
+    assert len(day) <= erm_zapad.BUDGET - erm_zapad.BUDGET_RESERVE
 
 
 async def test_refusal_pauses_everything_for_an_hour(
@@ -124,8 +151,8 @@ async def test_refusal_keeps_data_and_delays_the_next_poll(hass: HomeAssistant, 
     entry = await setup_entry(hass)
     coordinator = entry.runtime_data.coordinators["erm_zapad"]
     assert coordinator.data == []
-    # 30 minutes with ±10% jitter.
-    assert timedelta(minutes=27) <= coordinator.update_interval <= timedelta(minutes=33)
+    # 30 minutes, up to 10% slower.
+    assert timedelta(minutes=30) <= coordinator.update_interval <= timedelta(minutes=33)
 
     coordinator.provider.async_fetch.side_effect = RateLimited("refused with tomuch", 3600)
     await refresh(hass, entry)

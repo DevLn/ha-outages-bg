@@ -71,7 +71,7 @@ Time normalisation is where most bugs will be. Each source differs:
 Other gotchas:
 
 - Records linger after they end: about 9 days at Sofiyska voda, up to 2 years at Overgaz. Filter by time, not by status.
-- ERM Zapad has a rate limit of roughly 100 requests (the response is `tomuch`); the window is unknown. The provider assumes 100 a day: `BUDGET`, `BUDGET_WINDOW` and the derived poll interval in `providers/erm_zapad.py` are the knobs. Every new ERM request must go through `_request`, which counts it. Never poll ERM in parallel with `ws-bg-power-outages` on the same network.
+- ERM Zapad has a rate limit of roughly 100 requests (the response is `tomuch`); the window is unknown. The provider assumes 100 a day. By the owner's choice it sends nothing between 00:00 and 06:00 and reads the planned side (48-hour plans, schedule PDFs) three times a day, so that the rest goes to running outages. `BUDGET`, `BUDGET_RESERVE`, `NIGHT_END`, `PLAN_INTERVAL` and `interval()` in `providers/erm_zapad.py` are the knobs. Every new ERM request must go through `_request`, which counts it. Never poll ERM in parallel with `ws-bg-power-outages` on the same network.
 - A municipality name is not unique: община Искър near Pleven shares its name with Sofia's район Искър.
 - Keep base URLs as constants and follow redirects. Hosts have moved before.
 

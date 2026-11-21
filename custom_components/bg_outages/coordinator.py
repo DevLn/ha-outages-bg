@@ -236,8 +236,9 @@ class Hub:
         for coordinator in self.coordinators.values():
             provider = coordinator.provider
             base = provider.interval(self) if hasattr(provider, "interval") else provider.INTERVAL
-            # ±10% so installations do not all hit a provider at the same moment.
-            coordinator.update_interval = base * random.uniform(0.9, 1.1)
+            # Up to 10% slower, so installations do not all hit a provider at the same
+            # moment. Never faster: a request budget is worked out from the base.
+            coordinator.update_interval = base * random.uniform(1.0, 1.1)
             await coordinator.async_restore()
             entry.async_on_unload(coordinator.async_add_listener(self._data_updated))
             entry.async_create_background_task(

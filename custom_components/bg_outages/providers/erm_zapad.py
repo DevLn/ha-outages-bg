@@ -81,12 +81,17 @@ BUDGET_WINDOW = timedelta(hours=24)
 BUDGET_RESERVE = 10
 # After a "tomuch" refusal nothing is sent for this long.
 REFUSAL_PAUSE = timedelta(hours=1)
+# Nothing is asked between midnight and this hour, Sofia time; the budget is spent
+# on the hours when someone is awake to act on an alert.
+NIGHT_END = 6
+# Running outages are asked for on every poll. The planned side (the 48-hour plan of
+# a client number, the schedules for today and the days ahead) is read again this
+# often, which with the quiet night is three times a day: morning, midday, evening.
+# A published schedule may change, so a document that was read once is not final.
+PLAN_INTERVAL = timedelta(hours=6)
 
 # The schedule list is about 730 KB and a schedule PDF a few hundred KB.
 MAX_BYTES = 10 * 1024 * 1024
-# The schedules for today and the days ahead are downloaded again this often: a
-# published schedule may change, so a document that was read once is not final.
-SCHEDULE_INTERVAL = timedelta(hours=6)
 # Schedules appear about two days ahead; more than this many is not expected.
 MAX_SCHEDULES = 5
 SCHEDULE_NOTE = "Индикативен график на ниво квартал; засяга само част от адресите."
@@ -94,9 +99,6 @@ SCHEDULE_NOTE = "Индикативен график на ниво кварта�
 MAX_MUNICIPALITIES = 3
 # Oblast prefix of the municipality codes of Sofia-city, whose "общини" are its districts.
 SOFIA_CITY = "SOF"
-# The running outage of a client number is asked for on every poll, the 48-hour plan
-# this often. Together that is 56 requests a day per number.
-PLAN_INTERVAL = timedelta(hours=3)
 
 # The 12-digit number from the left side of the invoice.
 CUSTOMER_NUMBER_RE = re.compile(r"\d{12}")
@@ -321,14 +323,16 @@ def schedule_outages(rows: list[dict[str, str]], areas: dict[str, Areas]) -> lis
 def interval(hub: Hub) -> timedelta:
     """Poll as often as the daily request budget allows, at most every 30 minutes.
 
-    A poll costs the page plus one running check per client number. The 48-hour plans
-    and the schedules (the list and about three PDFs) run on their own slower clocks.
+    A poll costs the page plus one running check per client number. A reading of the
+    planned side costs the 48-hour plan per number, the schedule list and about four
+    PDFs. The reserve is left for the outage maps, which cost a request each only while
+    an outage runs in the municipality.
     """
     numbers = len(hub.customer_numbers(KEY))
-    day = timedelta(days=1)
-    fixed = numbers * (day / PLAN_INTERVAL) + 4 * (day / SCHEDULE_INTERVAL)
-    polls = max(1.0, (BUDGET - fixed) / (numbers + 1))
-    return max(INTERVAL, day / polls)
+    awake = timedelta(hours=24 - NIGHT_END)
+    planned = (awake / PLAN_INTERVAL) * (numbers + 5)
+    polls = max(1.0, (BUDGET - BUDGET_RESERVE - planned) // (numbers + 1))
+    return max(INTERVAL, awake / polls)
 
 
 def _spend(hub: Hub, essential: bool) -> None:
@@ -405,7 +409,7 @@ async def _schedule_outages(session: ClientSession, hub: Hub) -> list[Outage]:
     cache = hub.coordinators[KEY].cache
     now = datetime.now(SOFIA)
     fetched, rows = cache.get("schedule", (None, []))
-    if fetched is None or now - fetched >= SCHEDULE_INTERVAL:
+    if fetched is None or now - fetched >= PLAN_INTERVAL:
         listing = await _request(session, hub, {"action": "showpdf"})
         documents = parse_schedule_list(listing, now.date())
         rows = []
@@ -456,7 +460,13 @@ async def async_fetch(session: ClientSession, hub: Hub) -> list[Outage]:
     during the rest, or the page or the area lookup cannot be reached, the previous
     maps and schedules stand in, so an exact answer is never thrown away with them.
     """
-    cache = hub.coordinators[KEY].cache
+    coordinator = hub.coordinators[KEY]
+    # ponytail: at night the evening snapshot stands, so an outage that was running at
+    # midnight reads as running until the first poll after NIGHT_END. Ask once when it
+    # is due to end if that misleads.
+    if datetime.now(SOFIA).hour < NIGHT_END and coordinator.data is not None:
+        return coordinator.data
+    cache = coordinator.cache
     outages = await _client_outages(session, hub)
     # ponytail: a stand-in has no age limit of its own; it lasts until the part is
     # fetched again. Timestamp the parts if stale maps ever linger.
