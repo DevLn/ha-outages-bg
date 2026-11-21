@@ -1,10 +1,14 @@
 """Config and subentry flows."""
 
+import pytest
+
 from homeassistant.config_entries import SOURCE_USER
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
 
 from custom_components.bg_outages.const import DOMAIN
+
+pytestmark = pytest.mark.usefixtures("snapshots")
 
 # A made-up point; never the real home.
 POINT = {"latitude": 42.7, "longitude": 23.3}

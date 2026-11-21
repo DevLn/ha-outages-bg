@@ -36,9 +36,9 @@ def auto_enable_custom_integrations(enable_custom_integrations):
     return
 
 
-@pytest.fixture(autouse=True)
+@pytest.fixture
 def snapshots():
-    """What each provider returns on its next fetch; tests never touch the network."""
+    """What each provider returns on its next fetch, instead of real requests."""
     data: dict[str, list] = {"sofiyska_voda": [], "overgas": []}
     patches = [
         patch(
@@ -87,9 +87,9 @@ async def refresh(hass: HomeAssistant, entry: MockConfigEntry) -> None:
     await hass.async_block_till_done()
 
 
-def state(hass: HomeAssistant, entry: MockConfigEntry, platform: str, key: str):
-    """State of the entity with that key on the first subentry."""
-    subentry_id = next(iter(entry.subentries))
+def state(hass: HomeAssistant, entry: MockConfigEntry, platform: str, key: str, index: int = 0):
+    """State of the entity with that key on the subentry at that position."""
+    subentry_id = list(entry.subentries)[index]
     entity_id = er.async_get(hass).async_get_entity_id(platform, DOMAIN, f"{subentry_id}_{key}")
     assert entity_id, key
     return hass.states.get(entity_id)

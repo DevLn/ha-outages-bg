@@ -4,7 +4,22 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Status
 
-Research is done; **no code exists yet**. There are no build, lint or test commands until Phase 1 creates `custom_components/bg_outages/`. When it does, add the commands here.
+The integration lives in `custom_components/bg_outages/`; [PLAN.md](PLAN.md) shows which phases are done.
+
+## Commands
+
+```sh
+python -m venv .venv                                    # Python 3.14
+.venv/bin/pip install -r requirements_test.txt          # Windows: .venv\Scripts\pip
+.venv/bin/python -m pytest                              # all tests
+.venv/bin/python -m pytest tests/test_matching.py -k polygon   # a subset
+```
+
+There is no build step and no linter config. `hassfest` and `hacs/action` run only in CI.
+
+Home Assistant is POSIX-only. To run the tests on Windows, drop stub `fcntl.py` and `resource.py` modules into `.venv/Lib/site-packages` (`flock`, `getrlimit` and `setrlimit` as no-ops); `tests/conftest.py` already lifts the socket block that the Windows event loop trips over.
+
+## Docs
 
 - [PLAN.md](PLAN.md): decisions, requirements, phases with checkboxes and open questions. This is the source of truth. Tick boxes and close questions as work lands.
 - [reports/HA интеграция за комунални спирания.md](reports/HA%20интеграция%20за%20комунални%20спирания.md): endpoints, evidence, time-format table, risks, 2026 HA platform notes.

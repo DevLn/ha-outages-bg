@@ -1,0 +1,77 @@
+blueprint:
+  name: "Комунални спирания: известие"
+  description: >-
+    Праща известие, когато обект „Промяна в спиране“ на BG Outages отчете ново,
+    обновено или отменено спиране. Високото ниво („засяга ни“) се праща като
+    спешно известие, ниското („в съседство“) като обикновено.
+  domain: automation
+  homeassistant:
+    min_version: 2026.8.0
+  input:
+    event_entities:
+      name: Обекти-събития
+      description: Обектите „Промяна в спиране“ на локациите и клиентските номера, които да се следят.
+      selector:
+        entity:
+          multiple: true
+          filter:
+            - integration: bg_outages
+              domain: event
+    notify_action:
+      name: Действие за известяване
+      description: Например notify.mobile_app_telefon.
+      default: notify.notify
+      selector:
+        text: {}
+    include_low:
+      name: Известявай и за спирания в съседство
+      description: Ниското ниво се праща като обикновено известие.
+      default: true
+      selector:
+        boolean: {}
+
+mode: queued
+max: 10
+
+triggers:
+  - trigger: state
+    entity_id: !input event_entities
+    not_to:
+      - unavailable
+      - unknown
+
+variables:
+  include_low: !input include_low
+  outage: "{{ trigger.to_state.attributes }}"
+  high: "{{ outage.priority == 'high' }}"
+  service: >-
+    {{ {'power': 'Ток', 'water': 'Вода', 'gas': 'Газ', 'internet': 'Интернет',
+        'traffic': 'Движение'}.get(outage.service, outage.service) }}
+  what: >-
+    {% if outage.event_type == 'cancelled' %}отменено спиране
+    {%- elif outage.event_type == 'updated' %}промяна в спиране
+    {%- elif outage.kind == 'planned' %}планирано спиране
+    {%- else %}авария{% endif %}
+  period: >-
+    {% set f = '%d.%m. %H:%M' %}
+    {%- if outage.start %}от {{ as_timestamp(outage.start) | timestamp_custom(f) }}{% endif %}
+    {%- if outage.end %} до {{ as_timestamp(outage.end) | timestamp_custom(f) }}{% endif %}
+
+conditions:
+  # A state restored at startup is not a new event.
+  - condition: template
+    value_template: >-
+      {{ trigger.from_state is not none and trigger.from_state.state != 'unavailable'
+         and (high or include_low) }}
+
+actions:
+  - action: !input notify_action
+    data:
+      title: "{{ service }}: {{ what }}{{ '' if high else ' наблизо' }}"
+      message: >-
+        {{ [period | trim, outage.area, outage.description] | select | join('\n') }}
+      # Urgent on both platforms for the high tier; plain for the low tier.
+      data: >-
+        {{ {'ttl': 0, 'priority': 'high', 'push': {'interruption-level': 'time-sensitive'},
+            'tag': outage.notice_id}
+           if high else {'tag': outage.notice_id} }}
