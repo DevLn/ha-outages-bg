@@ -137,6 +137,10 @@
     "parser_broken": {
       "title": "{provider}: the response format changed",
       "description": "The answer from {provider} was not recognised, so its outages cannot be read. The last good data is kept for up to 12 hours. Check for an update of the integration; the problem clears itself once a response is read again."
+    },
+    "erm_zapad_shared_limit": {
+      "title": "Two integrations poll ERM Zapad",
+      "description": "The Bulgaria Power Outages integration (ws-bg-power-outages) is also set up for ERM Zapad. ERM Zapad refuses requests above roughly 100, and both integrations share that limit on one network. Disable or remove its ERM Zapad entries; this integration already covers them. The warning clears after the next reload."
     }
   }
 }

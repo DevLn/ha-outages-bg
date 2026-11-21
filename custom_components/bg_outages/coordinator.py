@@ -40,7 +40,7 @@ from .const import (
 )
 from .matching import Location, Match, match
 from .models import Outage
-from .providers import ParseError, erm_zapad, overgas, sofiyska_voda
+from .providers import ParseError, RateLimited, erm_zapad, overgas, sofiyska_voda
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -61,13 +61,14 @@ class ProviderCoordinator(DataUpdateCoordinator[list[Outage]]):
             _LOGGER,
             config_entry=entry,
             name=f"{DOMAIN} {provider.KEY}",
-            # ±10% so installations do not all hit a provider at the same moment.
-            update_interval=provider.INTERVAL * random.uniform(0.9, 1.1),
         )
         self.provider = provider
         self.hub = hub
         # Scratch space for the provider between polls (slower schedules, request log).
-        self.cache: dict[Any, Any] = {}
+        # It outlives a reload of the entry, so reconfiguring costs no extra requests.
+        self.cache: dict[Any, Any] = hass.data.setdefault(DOMAIN, {}).setdefault(
+            provider.KEY, {}
+        )
         self.last_success: datetime | None = None
         self._store: Store[dict] = Store(hass, 1, f"{DOMAIN}.{provider.KEY}")
         self._issue_id = f"parser_broken_{provider.KEY}"
@@ -93,6 +94,16 @@ class ProviderCoordinator(DataUpdateCoordinator[list[Outage]]):
             outages = await self.provider.async_fetch(
                 async_get_clientsession(self.hass), self.hub
             )
+        except RateLimited as err:
+            raise UpdateFailed(
+                f"{self.provider.NAME}: {err}", retry_after=err.retry_after
+            ) from err
+        except aiohttp.ClientResponseError as err:
+            retry_after = (err.headers or {}).get("Retry-After", "")
+            raise UpdateFailed(
+                f"{self.provider.NAME}: {err!r}",
+                retry_after=float(retry_after) if retry_after.isdigit() else None,
+            ) from err
         except ParseError as err:
             # A changed format must be visible, not read as "no outages".
             ir.async_create_issue(
@@ -203,11 +214,16 @@ class Hub:
         """Start polling. The first fetch runs in the background so setup never waits."""
         entry = self.entry
         for coordinator in self.coordinators.values():
+            provider = coordinator.provider
+            base = provider.interval(self) if hasattr(provider, "interval") else provider.INTERVAL
+            # ±10% so installations do not all hit a provider at the same moment.
+            coordinator.update_interval = base * random.uniform(0.9, 1.1)
             await coordinator.async_restore()
             entry.async_on_unload(coordinator.async_add_listener(self._data_updated))
             entry.async_create_background_task(
                 self.hass, coordinator.async_refresh(), coordinator.name
             )
+        self._check_shared_limit()
         # Outages start and end between polls; entities re-evaluate every minute.
         entry.async_on_unload(
             async_track_time_interval(self.hass, self._notify, timedelta(minutes=1))
@@ -216,6 +232,25 @@ class Hub:
             entry.async_on_unload(
                 self.hass.bus.async_listen(EVENT_CORE_CONFIG_UPDATE, self._core_config_updated)
             )
+
+    @callback
+    def _check_shared_limit(self) -> None:
+        """Warn when ws-bg-power-outages polls ERM Zapad too: both share one limit."""
+        shared = any(
+            other.disabled_by is None and other.data.get("operator") == erm_zapad.KEY
+            for other in self.hass.config_entries.async_entries("bg_power_outages")
+        )
+        if shared:
+            ir.async_create_issue(
+                self.hass,
+                DOMAIN,
+                "erm_zapad_shared_limit",
+                is_fixable=False,
+                severity=ir.IssueSeverity.WARNING,
+                translation_key="erm_zapad_shared_limit",
+            )
+        else:
+            ir.async_delete_issue(self.hass, DOMAIN, "erm_zapad_shared_limit")
 
     @callback
     def _core_config_updated(self, _: Event) -> None:

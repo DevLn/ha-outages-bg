@@ -18,6 +18,8 @@ Undocumented endpoints of https://info.ermzapad.bg/webint/vok/avplan.php:
                                  -> PDF "Планирани прекъсвания за DD.MM.YYYY": rows of
                                     област / община / "Част от <place>" / start / end
 Answers are UTF-8 with a BOM and served as text/html even when they are JSON.
+Above roughly 100 requests the server answers "tomuch"; neither the period nor whether
+the limit is per IP address is known.
 No endpoint tells an unknown client number from a valid one: a mistyped number answers
 "no outage" forever. The per-point variants (viewpod, viewpod_plan with pod=32Z…) are
 not used, because viewpod_plan ignores the point.
@@ -29,7 +31,7 @@ coordinates instead of the place text is new here.
 
 from __future__ import annotations
 
-from collections import Counter
+from collections import Counter, deque
 from datetime import date, datetime, timedelta
 import html
 import json
@@ -52,7 +54,7 @@ from ..const import (
     USER_AGENT,
 )
 from ..models import Outage, Point
-from . import SOFIA, ParseError
+from . import SOFIA, ParseError, RateLimited
 from .erm_zapad_pdf import schedule_rows
 
 if TYPE_CHECKING:
@@ -70,6 +72,16 @@ URL = "https://info.ermzapad.bg/webint/vok/avplan.php"
 CHECK_URL = f"{URL}?BBKING=FYI"
 PLAN_URL = f"{URL}?PLAN=FYI"
 _TIMEOUT = ClientTimeout(total=40)
+# Request budget. The site asks callers to stay under "100" without naming a period,
+# so the cautious reading is 100 a day. Every knob below follows from that guess; when
+# the log shows refusals (or never any), tune BUDGET and BUDGET_WINDOW.
+BUDGET = 90
+BUDGET_WINDOW = timedelta(hours=24)
+# Kept free for client number checks, which are exact, when maps and schedules run hot.
+BUDGET_RESERVE = 10
+# After a "tomuch" refusal nothing is sent for this long.
+REFUSAL_PAUSE = timedelta(hours=1)
+
 # The schedule list is about 730 KB and a schedule PDF a few hundred KB.
 MAX_BYTES = 10 * 1024 * 1024
 # The schedules for today and the days ahead are downloaded again this often: a
@@ -304,8 +316,41 @@ def schedule_outages(rows: list[dict[str, str]], areas: dict[str, Areas]) -> lis
     return outages
 
 
-async def _request_bytes(session: ClientSession, data: dict[str, str] | None = None) -> bytes:
-    """GET the page, or POST a form-encoded action."""
+def interval(hub: Hub) -> timedelta:
+    """Poll as often as the daily request budget allows, at most every 30 minutes.
+
+    A poll costs the page plus one running check per client number. The 48-hour plans
+    and the schedules (the list and about three PDFs) run on their own slower clocks.
+    """
+    numbers = len(hub.customer_numbers(KEY))
+    day = timedelta(days=1)
+    fixed = numbers * (day / PLAN_INTERVAL) + 4 * (day / SCHEDULE_INTERVAL)
+    polls = max(1.0, (BUDGET - fixed) / (numbers + 1))
+    return max(INTERVAL, day / polls)
+
+
+def _spend(hub: Hub, essential: bool) -> None:
+    """Count one request against the budget, or raise RateLimited."""
+    cache = hub.coordinators[KEY].cache
+    now = datetime.now(SOFIA)
+    if (paused_until := cache.get("paused_until")) and now < paused_until:
+        raise RateLimited("paused after a refusal", (paused_until - now).total_seconds())
+    log: deque[datetime] = cache.setdefault("requests", deque())
+    while log and now - log[0] > BUDGET_WINDOW:
+        log.popleft()
+    if len(log) >= (BUDGET if essential else BUDGET - BUDGET_RESERVE):
+        raise RateLimited(f"request budget of {BUDGET} per {BUDGET_WINDOW} is used up")
+    log.append(now)
+
+
+async def _request_bytes(
+    session: ClientSession,
+    hub: Hub,
+    data: dict[str, str] | None = None,
+    essential: bool = False,
+) -> bytes:
+    """GET the page, or POST a form-encoded action, within the request budget."""
+    _spend(hub, essential)
     async with session.request(
         "POST" if data else "GET",
         URL,
@@ -317,12 +362,33 @@ async def _request_bytes(session: ClientSession, data: dict[str, str] | None = N
         # ponytail: trusts the declared length; a chunked answer is read whole.
         if int(response.headers.get("Content-Length", 0)) > MAX_BYTES:
             raise ParseError("answer is too large")
-        return await response.read()
+        body = await response.read()
+    if body.strip(b"\xef\xbb\xbf \t\r\n") == b"tomuch":
+        cache = hub.coordinators[KEY].cache
+        now = datetime.now(SOFIA)
+        cache["paused_until"] = now + REFUSAL_PAUSE
+        log = cache.get("requests", ())
+        # The counts help to learn the real limit and its period.
+        _LOGGER.warning(
+            "ERM Zapad refused a request (tomuch) after %d requests in the last hour"
+            " and %d in the last 24 hours; pausing for %s",
+            sum(now - sent <= timedelta(hours=1) for sent in log),
+            len(log),
+            REFUSAL_PAUSE,
+        )
+        raise RateLimited("refused with tomuch", REFUSAL_PAUSE.total_seconds())
+    return body
 
 
-async def _request(session: ClientSession, data: dict[str, str] | None = None) -> str:
+async def _request(
+    session: ClientSession,
+    hub: Hub,
+    data: dict[str, str] | None = None,
+    essential: bool = False,
+) -> str:
     """The answer as text, with the BOM stripped."""
-    return (await _request_bytes(session, data)).decode("utf-8-sig", "replace").strip()
+    body = await _request_bytes(session, hub, data, essential)
+    return body.decode("utf-8-sig", "replace").strip()
 
 
 async def _schedule_outages(session: ClientSession, hub: Hub) -> list[Outage]:
@@ -338,11 +404,12 @@ async def _schedule_outages(session: ClientSession, hub: Hub) -> list[Outage]:
     now = datetime.now(SOFIA)
     fetched, rows = cache.get("schedule", (None, []))
     if fetched is None or now - fetched >= SCHEDULE_INTERVAL:
-        documents = parse_schedule_list(await _request(session, {"action": "showpdf"}), now.date())
+        listing = await _request(session, hub, {"action": "showpdf"})
+        documents = parse_schedule_list(listing, now.date())
         rows = []
         for day in sorted(documents)[:MAX_SCHEDULES]:
             pdf = await _request_bytes(
-                session, {"action": "showdocid", "doc_id": str(documents[day])}
+                session, hub, {"action": "showdocid", "doc_id": str(documents[day])}
             )
             if not pdf.startswith(b"%PDF"):
                 raise ParseError(f"schedule {documents[day]} for {day} is not a PDF")
@@ -362,12 +429,14 @@ async def _client_outages(session: ClientSession, hub: Hub) -> list[Outage]:
     for subentry_id, number in hub.customer_numbers(KEY).items():
         form = {"itn": number, "user": "", "lat": "0", "lon": "0"}
         running = parse_client_outages(
-            await _request(session, {**form, "action": "viewitn"}), subentry_id, plan=False
+            await _request(session, hub, {**form, "action": "viewitn"}, essential=True),
+            subentry_id,
+            plan=False,
         )
         fetched, planned = cache.get(("plan", subentry_id), (None, []))
         if fetched is None or now - fetched >= PLAN_INTERVAL:
             planned = parse_client_outages(
-                await _request(session, {**form, "action": "viewitn_plan"}),
+                await _request(session, hub, {**form, "action": "viewitn_plan"}, essential=True),
                 subentry_id,
                 plan=True,
             )
@@ -379,12 +448,20 @@ async def _client_outages(session: ClientSession, hub: Hub) -> list[Outage]:
 
 
 async def async_fetch(session: ClientSession, hub: Hub) -> list[Outage]:
-    """Client number checks, running outages around the locations, then the schedules."""
-    return (
-        await _client_outages(session, hub)
-        + await _map_outages(session, hub)
-        + await _schedule_outages(session, hub)
-    )
+    """Client number checks, running outages around the locations, then the schedules.
+
+    The client number checks come first and must succeed. When the budget runs out
+    during the rest, the previous maps and schedules stand in.
+    """
+    cache = hub.coordinators[KEY].cache
+    outages = await _client_outages(session, hub)
+    for part, fetch in (("map", _map_outages), ("schedule_outages", _schedule_outages)):
+        try:
+            cache[part] = await fetch(session, hub)
+        except RateLimited as err:
+            _LOGGER.debug("Keeping the previous %s: %s", part, err)
+        outages += cache.get(part, [])
+    return outages
 
 
 async def _map_outages(session: ClientSession, hub: Hub) -> list[Outage]:
@@ -397,7 +474,7 @@ async def _map_outages(session: ClientSession, hub: Hub) -> list[Outage]:
     if not names:
         # Outside Sofiaplan's polygons and no keywords: nothing says which map to ask for.
         return []
-    municipalities = parse_municipalities(await _request(session))
+    municipalities = parse_municipalities(await _request(session, hub))
     codes = [
         code
         for code, municipality in municipalities.items()
@@ -408,7 +485,7 @@ async def _map_outages(session: ClientSession, hub: Hub) -> list[Outage]:
     outages: dict[str, Outage] = {}
     for code in codes[:MAX_MUNICIPALITIES]:
         body = await _request(
-            session, {"action": "draw", "gm_obstina": code, "lat": "0", "lon": "0"}
+            session, hub, {"action": "draw", "gm_obstina": code, "lat": "0", "lon": "0"}
         )
         outages.update((o.source_id, o) for o in parse_events(body))
     return list(outages.values())

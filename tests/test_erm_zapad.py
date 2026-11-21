@@ -105,7 +105,7 @@ def test_event_without_points_matches_by_centre_and_stays_low() -> None:
 def test_idle_municipality_and_garbage() -> None:
     assert parse_events(sample("draw_SOF44_empty_2026-11-21.json")) == []
     assert parse_events("") == []
-    for body in ("tomuch", "[1, 2]", "<html>"):
+    for body in ("[1, 2]", "<html>"):
         with pytest.raises(ParseError):
             parse_events(body)
 
