@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from datetime import datetime, timedelta
+import hashlib
 import logging
 import random
 from types import ModuleType
@@ -20,7 +21,10 @@ from homeassistant.helpers.storage import Store
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 from homeassistant.util import dt as dt_util
 
+from . import areas
+from .areas import Areas
 from .const import (
+    CONF_KEYWORDS,
     CONF_RADIUS_HIGH,
     CONF_RADIUS_LOW,
     CONF_TRACK_HOME,
@@ -30,11 +34,11 @@ from .const import (
 )
 from .matching import Location, Match, match
 from .models import Outage
-from .providers import ParseError, overgas, sofiyska_voda
+from .providers import ParseError, erm_zapad, overgas, sofiyska_voda
 
 _LOGGER = logging.getLogger(__name__)
 
-PROVIDERS: tuple[ModuleType, ...] = (sofiyska_voda, overgas)
+PROVIDERS: tuple[ModuleType, ...] = (erm_zapad, sofiyska_voda, overgas)
 
 type BgOutagesConfigEntry = ConfigEntry[Hub]
 
@@ -43,7 +47,7 @@ class ProviderCoordinator(DataUpdateCoordinator[list[Outage]]):
     """Fetches one provider's snapshot; every poll replaces the previous one."""
 
     def __init__(
-        self, hass: HomeAssistant, entry: ConfigEntry, provider: ModuleType
+        self, hass: HomeAssistant, entry: ConfigEntry, provider: ModuleType, hub: Hub
     ) -> None:
         super().__init__(
             hass,
@@ -54,6 +58,7 @@ class ProviderCoordinator(DataUpdateCoordinator[list[Outage]]):
             update_interval=provider.INTERVAL * random.uniform(0.9, 1.1),
         )
         self.provider = provider
+        self.hub = hub
         self.last_success: datetime | None = None
         self._store: Store[dict] = Store(hass, 1, f"{DOMAIN}.{provider.KEY}")
         self._issue_id = f"parser_broken_{provider.KEY}"
@@ -76,7 +81,9 @@ class ProviderCoordinator(DataUpdateCoordinator[list[Outage]]):
 
     async def _async_update_data(self) -> list[Outage]:
         try:
-            outages = await self.provider.async_fetch(async_get_clientsession(self.hass))
+            outages = await self.provider.async_fetch(
+                async_get_clientsession(self.hass), self.hub
+            )
         except ParseError as err:
             # A changed format must be visible, not read as "no outages".
             ir.async_create_issue(
@@ -89,7 +96,7 @@ class ProviderCoordinator(DataUpdateCoordinator[list[Outage]]):
                 translation_placeholders={"provider": self.provider.NAME},
             )
             raise UpdateFailed(f"{self.provider.NAME}: unrecognised response: {err}") from err
-        except (aiohttp.ClientError, TimeoutError) as err:
+        except (aiohttp.ClientError, TimeoutError, ValueError, LookupError) as err:
             raise UpdateFailed(f"{self.provider.NAME}: {err!r}") from err
         ir.async_delete_issue(self.hass, DOMAIN, self._issue_id)
         self.last_success = dt_util.utcnow()
@@ -109,7 +116,9 @@ class Hub:
     def __init__(self, hass: HomeAssistant, entry: ConfigEntry) -> None:
         self.hass = hass
         self.entry = entry
-        self.coordinators = {p.KEY: ProviderCoordinator(hass, entry, p) for p in PROVIDERS}
+        self.coordinators = {
+            p.KEY: ProviderCoordinator(hass, entry, p, self) for p in PROVIDERS
+        }
         self._home = (hass.config.latitude, hass.config.longitude)
         self.locations: dict[str, Location] = {}
         for subentry in entry.get_subentries_of_type(SUBENTRY_LOCATION):
@@ -130,6 +139,43 @@ class Hub:
             )
         self._listeners: list[CALLBACK_TYPE] = []
         self._matches: dict[str, list[Match]] = {}
+        self._area_store: Store[dict[str, dict[str, list[str]]]] = Store(
+            hass, 1, f"{DOMAIN}.areas"
+        )
+        self._area_cache: dict[str, dict[str, list[str]]] | None = None
+
+    async def async_areas(self) -> dict[str, Areas]:
+        """What sources without geometry call the surroundings of each location.
+
+        The polygons are downloaded once per position and the result is cached under a
+        hash of it. A failed download raises, so the caller keeps its previous data and
+        the lookup is tried again on the next poll.
+        """
+        if self._area_cache is None:
+            self._area_cache = await self._area_store.async_load() or {}
+        session = async_get_clientsession(self.hass)
+        result = {}
+        for subentry in self.entry.get_subentries_of_type(SUBENTRY_LOCATION):
+            location = self.locations[subentry.subentry_id]
+            position = f"{location.latitude:.6f},{location.longitude:.6f},{location.radius_low}"
+            key = hashlib.sha256(position.encode()).hexdigest()[:16]
+            if key not in self._area_cache:
+                districts = await self.hass.async_add_executor_job(
+                    areas.names_within,
+                    await areas.async_download(session, areas.DISTRICTS_URL),
+                    areas.DISTRICT_NAME,
+                    location.latitude,
+                    location.longitude,
+                    location.radius_low,
+                )
+                self._area_cache[key] = {"districts": list(districts)}
+                self._area_store.async_delay_save(lambda: self._area_cache, 10)
+            keywords = subentry.data.get(CONF_KEYWORDS, "")
+            result[subentry.subentry_id] = Areas(
+                districts=tuple(self._area_cache[key]["districts"]),
+                keywords=tuple(k.strip() for k in keywords.split(",") if k.strip()),
+            )
+        return result
 
     async def async_start(self) -> None:
         """Start polling. The first fetch runs in the background so setup never waits."""

@@ -86,7 +86,7 @@ def parse(data: Any, layer: int) -> list[Outage]:
     return outages
 
 
-async def async_fetch(session: ClientSession) -> list[Outage]:
+async def async_fetch(session: ClientSession, hub: Any = None) -> list[Outage]:
     """Snapshot of both layers for the whole city."""
     by_id: dict[str, Outage] = {}
     for layer in LAYERS:

@@ -14,10 +14,11 @@ from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from homeassistant.core import HomeAssistant
 
+from custom_components.bg_outages import areas
 from custom_components.bg_outages.const import DOMAIN
-from custom_components.bg_outages.providers import SOFIA, overgas, sofiyska_voda
+from custom_components.bg_outages.providers import SOFIA, erm_zapad, overgas, sofiyska_voda
 
-from .conftest import refresh, state
+from .conftest import district_geojson, refresh, state
 
 SAMPLES = Path(__file__).parent.parent / "samples"
 INSIDE, NEAR = 0, 1
@@ -29,6 +30,11 @@ def load(path: str) -> dict:
 
 def mock_providers(aioclient_mock, water_current: dict) -> None:
     aioclient_mock.clear_requests()
+    aioclient_mock.get(areas.DISTRICTS_URL, json=district_geojson())
+    aioclient_mock.get(
+        erm_zapad.URL,
+        text=(SAMPLES / "erm_zapad/page_fragment_2026-11-21.html").read_text(encoding="utf-8"),
+    )
     aioclient_mock.get(f"{sofiyska_voda.BASE_URL}/2/query", json=water_current)
     aioclient_mock.get(
         f"{sofiyska_voda.BASE_URL}/3/query", json=load("sofiyska_voda/layer3_2026-11-21.json")
@@ -51,6 +57,7 @@ def location(title: str, lon: float, lat: float) -> dict:
             "longitude": lon,
             "radius_high": 50,
             "radius_low": 500,
+            "keywords": "",
         },
     }
 

@@ -86,5 +86,5 @@ async def test_failed_first_fetch_leaves_service_unavailable(
 
 async def test_unload(hass: HomeAssistant, snapshots) -> None:
     entry = await setup_entry(hass)
-    assert len(hass.states.async_all()) == 10
+    assert len(hass.states.async_all()) == 14
     assert await hass.config_entries.async_unload(entry.entry_id)

@@ -24,6 +24,7 @@ from homeassistant.helpers.selector import (
 )
 
 from .const import (
+    CONF_KEYWORDS,
     CONF_RADIUS_HIGH,
     CONF_RADIUS_LOW,
     CONF_TRACK_HOME,
@@ -59,6 +60,7 @@ class BgOutagesConfigFlow(ConfigFlow, domain=DOMAIN):
                     "title": self.hass.config.location_name,
                     "unique_id": None,
                     "data": {
+                        CONF_KEYWORDS: "",
                         CONF_TRACK_HOME: True,
                         CONF_RADIUS_HIGH: DEFAULT_RADIUS_HIGH,
                         CONF_RADIUS_LOW: DEFAULT_RADIUS_LOW,
@@ -91,6 +93,7 @@ class LocationSubentryFlow(ConfigSubentryFlow):
                     CONF_TRACK_HOME: user_input[CONF_TRACK_HOME],
                     CONF_RADIUS_HIGH: user_input[CONF_RADIUS_HIGH],
                     CONF_RADIUS_LOW: user_input[CONF_RADIUS_LOW],
+                    CONF_KEYWORDS: user_input.get(CONF_KEYWORDS, ""),
                 }
                 if not user_input[CONF_TRACK_HOME]:
                     data[CONF_LATITUDE] = user_input[CONF_LOCATION][CONF_LATITUDE]
@@ -120,6 +123,7 @@ class LocationSubentryFlow(ConfigSubentryFlow):
                 ),
                 vol.Required(CONF_RADIUS_HIGH, default=DEFAULT_RADIUS_HIGH): _RADIUS,
                 vol.Required(CONF_RADIUS_LOW, default=DEFAULT_RADIUS_LOW): _RADIUS,
+                vol.Optional(CONF_KEYWORDS): str,
             }
         )
         return self.async_show_form(

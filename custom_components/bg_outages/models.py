@@ -6,6 +6,8 @@ from dataclasses import asdict, dataclass
 from datetime import datetime, timedelta
 from typing import Any
 
+from .const import TIER_HIGH
+
 # A record without an end is treated as over this long after it starts.
 OPEN_ENDED = timedelta(hours=24)
 
@@ -27,6 +29,11 @@ class Outage:
     # number of rings, which covers holes and multi-part polygons alike.
     rings: tuple[tuple[Point, ...], ...] = ()
     points: tuple[Point, ...] = ()
+    # The best tier this record can reach, however close it is.
+    max_tier: str = TIER_HIGH
+    # The source lists only what is running right now, so the record stays active
+    # past its estimated end for as long as it is in the snapshot.
+    live: bool = False
 
     @property
     def key(self) -> str:
@@ -35,6 +42,8 @@ class Outage:
 
     def is_over(self, now: datetime) -> bool:
         """Filter by time, not by the source's status: records linger after they end."""
+        if self.live:
+            return False
         end = self.end
         if end is None and self.start is not None:
             end = self.start + OPEN_ENDED

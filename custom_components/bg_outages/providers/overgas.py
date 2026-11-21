@@ -84,7 +84,7 @@ def parse(layers: dict[int, Any]) -> list[Outage]:
     return outages
 
 
-async def async_fetch(session: ClientSession) -> list[Outage]:
+async def async_fetch(session: ClientSession, hub: Any = None) -> list[Outage]:
     """Snapshot of the four interruption layers."""
     return parse(
         {

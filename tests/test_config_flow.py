@@ -27,7 +27,12 @@ async def test_entry_gets_home_location(hass: HomeAssistant) -> None:
     entry = await _setup(hass)
     (subentry,) = entry.subentries.values()
     assert subentry.subentry_type == "location"
-    assert subentry.data == {"track_home": True, "radius_high": 50, "radius_low": 500}
+    assert subentry.data == {
+        "track_home": True,
+        "radius_high": 50,
+        "radius_low": 500,
+        "keywords": "",
+    }
     # Home coordinates are read at runtime, never copied into the entry.
     assert "latitude" not in subentry.data
 
@@ -59,16 +64,24 @@ async def test_add_and_reconfigure_location(hass: HomeAssistant) -> None:
     assert result["type"] is FlowResultType.CREATE_ENTRY
     await hass.async_block_till_done()
     office = next(s for s in entry.subentries.values() if s.title == "Office")
-    assert office.data == {"track_home": False, "radius_high": 30, "radius_low": 100, **POINT}
+    assert office.data == {
+        "track_home": False,
+        "radius_high": 30,
+        "radius_low": 100,
+        "keywords": "",
+        **POINT,
+    }
 
     result = await flows.async_init(
         (entry.entry_id, "location"),
         context={"source": "reconfigure", "subentry_id": office.subentry_id},
     )
     result = await flows.async_configure(
-        result["flow_id"], {**user_input, "radius_high": 30, "radius_low": 800}
+        result["flow_id"],
+        {**user_input, "radius_high": 30, "radius_low": 800, "keywords": "Княжево"},
     )
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "reconfigure_successful"
     await hass.async_block_till_done()
     assert entry.subentries[office.subentry_id].data["radius_low"] == 800
+    assert entry.subentries[office.subentry_id].data["keywords"] == "Княжево"

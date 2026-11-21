@@ -7,6 +7,7 @@ SUBENTRY_LOCATION = "location"
 CONF_TRACK_HOME = "track_home"
 CONF_RADIUS_HIGH = "radius_high"
 CONF_RADIUS_LOW = "radius_low"
+CONF_KEYWORDS = "keywords"
 
 # Starting values; tune per location after the first real outages.
 DEFAULT_RADIUS_HIGH = 50
@@ -17,6 +18,7 @@ STALE_AFTER_HOURS = 12
 
 SERVICE_WATER = "water"
 SERVICE_GAS = "gas"
+SERVICE_POWER = "power"
 
 KIND_OUTAGE = "outage"
 KIND_PLANNED = "planned"
@@ -36,6 +38,7 @@ LABELS = {
     "bg": {
         SERVICE_WATER: "Вода",
         SERVICE_GAS: "Газ",
+        SERVICE_POWER: "Ток",
         KIND_OUTAGE: "авария",
         KIND_PLANNED: "планирано спиране",
         TIER_LOW: "наблизо",
@@ -43,6 +46,7 @@ LABELS = {
     "en": {
         SERVICE_WATER: "Water",
         SERVICE_GAS: "Gas",
+        SERVICE_POWER: "Power",
         KIND_OUTAGE: "outage",
         KIND_PLANNED: "planned work",
         TIER_LOW: "nearby",

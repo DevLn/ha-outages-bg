@@ -12,7 +12,7 @@ from .const import (
     TIER_HIGH,
     TIER_LOW,
 )
-from .models import Outage
+from .models import Outage, Point
 
 # ponytail: flat-earth projection around the location, off by well under 1% within
 # tens of km. Switch to haversine if matching ever spans a country.
@@ -46,8 +46,16 @@ def _segment_distance(x1: float, y1: float, x2: float, y2: float) -> float:
     return math.hypot(x1 + t * dx, y1 + t * dy)
 
 
-def distance(latitude: float, longitude: float, outage: Outage) -> tuple[float, str] | None:
-    """Metres to the nearest point or polygon edge (0 inside), and how it was measured."""
+def distance(
+    latitude: float,
+    longitude: float,
+    rings: tuple[tuple[Point, ...], ...],
+    points: tuple[Point, ...] = (),
+) -> tuple[float, str] | None:
+    """Metres to the nearest point or polygon edge (0 inside), and how it was measured.
+
+    A position is inside when it is inside an odd number of rings.
+    """
     kx = _M_PER_DEG * math.cos(math.radians(latitude))
 
     def xy(point: tuple[float, float]) -> tuple[float, float]:
@@ -55,7 +63,7 @@ def distance(latitude: float, longitude: float, outage: Outage) -> tuple[float, 
 
     best: tuple[float, str] | None = None
     inside = False
-    for ring in outage.rings:
+    for ring in rings:
         pts = [xy(p) for p in ring]
         for (x1, y1), (x2, y2) in zip(pts, pts[1:] + pts[:1]):
             # Ray casting from the origin along +x.
@@ -66,7 +74,7 @@ def distance(latitude: float, longitude: float, outage: Outage) -> tuple[float, 
                 best = (d, REASON_NEAR_AREA)
     if inside:
         return 0.0, REASON_INSIDE_AREA
-    for point in outage.points:
+    for point in points:
         d = math.hypot(*xy(point))
         if best is None or d < best[0]:
             best = (d, REASON_NEAR_POINT)
@@ -75,11 +83,11 @@ def distance(latitude: float, longitude: float, outage: Outage) -> tuple[float, 
 
 def match(outage: Outage, location: Location) -> Match | None:
     """High within the small radius, low within the large one, else no match."""
-    hit = distance(location.latitude, location.longitude, outage)
+    hit = distance(location.latitude, location.longitude, outage.rings, outage.points)
     if hit is None:
         return None
     metres, reason = hit
-    if metres <= location.radius_high:
+    if metres <= location.radius_high and outage.max_tier == TIER_HIGH:
         tier = TIER_HIGH
     elif metres <= location.radius_low:
         tier = TIER_LOW

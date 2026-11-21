@@ -39,7 +39,7 @@ def auto_enable_custom_integrations(enable_custom_integrations):
 @pytest.fixture
 def snapshots():
     """What each provider returns on its next fetch, instead of real requests."""
-    data: dict[str, list] = {"sofiyska_voda": [], "overgas": []}
+    data: dict[str, list] = {"erm_zapad": [], "sofiyska_voda": [], "overgas": []}
     patches = [
         patch(
             f"custom_components.bg_outages.providers.{key}.async_fetch",
@@ -54,7 +54,29 @@ def snapshots():
         p.stop()
 
 
-async def setup_entry(hass: HomeAssistant, east: float = 0) -> MockConfigEntry:
+def district_geojson() -> dict:
+    """Synthetic stand-in for Sofiaplan dataset 350: the test point is in ВИТОША,
+    ОВЧА КУПЕЛ starts 300 m to the east and БАНКЯ lies far to the west."""
+
+    def feature(name: str, half: float, east: float) -> dict:
+        ring = [list(p) for p in square(half, east)]
+        return {
+            "type": "Feature",
+            "properties": {"obns_cyr": name},
+            "geometry": {"type": "MultiPolygon", "coordinates": [[ring + ring[:1]]]},
+        }
+
+    return {
+        "type": "FeatureCollection",
+        "features": [
+            feature("БАНКЯ", 1000, -9000),
+            feature("ВИТОША", 300, 0),
+            feature("ОВЧА КУПЕЛ", 300, 600),
+        ],
+    }
+
+
+async def setup_entry(hass: HomeAssistant, east: float = 0, keywords: str = "") -> MockConfigEntry:
     """An entry with one fixed location that many metres east of the test point."""
     lon, lat = at(east, 0)
     entry = MockConfigEntry(
@@ -70,6 +92,7 @@ async def setup_entry(hass: HomeAssistant, east: float = 0) -> MockConfigEntry:
                     "longitude": lon,
                     "radius_high": 50,
                     "radius_low": 500,
+                    "keywords": keywords,
                 },
             }
         ],

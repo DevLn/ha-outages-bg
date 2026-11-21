@@ -38,7 +38,7 @@ def test_beyond_large_radius_is_no_match() -> None:
 
 def test_hole_is_outside() -> None:
     donut = outage(rings=(square(200), square(100)))
-    metres, reason = distance(LAT, LON, donut)
+    metres, reason = distance(LAT, LON, donut.rings)
     assert (round(metres), reason) == (100, "near_area")
     assert match(donut, location(east=150)).reason == "inside_area"
 
@@ -46,6 +46,11 @@ def test_hole_is_outside() -> None:
 def test_nearest_point_wins() -> None:
     m = match(outage(points=(at(3000, 0), at(0, 30), at(-200, 0))), location())
     assert (m.tier, m.reason, m.distance_m) == ("high", "near_point", 30)
+
+
+def test_capped_outage_stays_low_however_close() -> None:
+    m = match(outage(points=(at(0, 10),), max_tier="low"), location())
+    assert (m.tier, m.distance_m) == ("low", 10)
 
 
 def test_no_geometry_never_matches() -> None:
@@ -62,3 +67,5 @@ def test_time_window() -> None:
     # A two-year-old record without an end must not stay active forever.
     assert Outage("p", "s", "k", "1", now - 30 * hour, None).is_over(now)
     assert Outage("p", "s", "k", "1", now - 3 * hour, None).is_active(now)
+    # A live source lists only running outages; a passed estimate does not end one.
+    assert Outage("p", "s", "k", "1", now - 3 * hour, now - hour, live=True).is_active(now)

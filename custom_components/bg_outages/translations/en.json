@@ -25,12 +25,14 @@
             "track_home": "Follow Home Assistant's home location",
             "location": "Location",
             "radius_high": "Radius \"affects us\"",
-            "radius_low": "Radius \"nearby\""
+            "radius_low": "Radius \"nearby\"",
+            "keywords": "Other names of the area"
           },
           "data_description": {
             "track_home": "When on, the pin below is ignored and the location moves with Home Assistant's home.",
             "radius_high": "An outage this close to the location counts as affecting it.",
-            "radius_low": "An outage this close to the location counts as nearby."
+            "radius_low": "An outage this close to the location counts as nearby.",
+            "keywords": "Optional, comma-separated: district, quarter or village names as providers write them. Used where a source names an area instead of giving coordinates. In Sofia the district is found automatically."
           }
         }
       },
@@ -44,6 +46,12 @@
   },
   "entity": {
     "binary_sensor": {
+      "power_outage": {
+        "name": "Power outage"
+      },
+      "power_outage_nearby": {
+        "name": "Power outage nearby"
+      },
       "water_outage": {
         "name": "Water outage"
       },
@@ -58,6 +66,12 @@
       }
     },
     "sensor": {
+      "power_next_start": {
+        "name": "Next power outage start"
+      },
+      "power_next_end": {
+        "name": "Next power outage end"
+      },
       "water_next_start": {
         "name": "Next water outage start"
       },
