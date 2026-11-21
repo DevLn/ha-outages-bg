@@ -41,5 +41,54 @@
         "reconfigure_successful": "Локацията е обновена."
       }
     }
+  },
+  "entity": {
+    "binary_sensor": {
+      "water_outage": {
+        "name": "Спиране на водата"
+      },
+      "water_outage_nearby": {
+        "name": "Спиране на водата наблизо"
+      },
+      "gas_outage": {
+        "name": "Спиране на газа"
+      },
+      "gas_outage_nearby": {
+        "name": "Спиране на газа наблизо"
+      }
+    },
+    "sensor": {
+      "water_next_start": {
+        "name": "Начало на следващото спиране на водата"
+      },
+      "water_next_end": {
+        "name": "Край на следващото спиране на водата"
+      },
+      "gas_next_start": {
+        "name": "Начало на следващото спиране на газа"
+      },
+      "gas_next_end": {
+        "name": "Край на следващото спиране на газа"
+      }
+    },
+    "calendar": {
+      "outages": {
+        "name": "Спирания"
+      }
+    },
+    "event": {
+      "outage_change": {
+        "name": "Промяна в спиране",
+        "state_attributes": {
+          "event_type": {
+            "state": {
+              "new": "Ново",
+              "updated": "Обновено",
+              "cancelled": "Отменено"
+            }
+          }
+        }
+      }
+    }
   }
 }

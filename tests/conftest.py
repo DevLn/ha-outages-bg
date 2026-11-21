@@ -1,14 +1,98 @@
 """Shared fixtures."""
 
+import math
 import sys
+from unittest.mock import AsyncMock, patch
 
 import pytest
+from pytest_homeassistant_custom_component.common import MockConfigEntry
+
+from homeassistant.core import HomeAssistant
+from homeassistant.helpers import entity_registry as er
+
+from custom_components.bg_outages.const import DOMAIN
+
+# A made-up point; never the real home.
+LAT, LON = 42.7, 23.3
+_M_LAT = 1 / 111_320
+_M_LON = _M_LAT / math.cos(math.radians(LAT))
+
+
+def at(east_m: float, north_m: float) -> tuple[float, float]:
+    """(lon, lat) of a point that many metres from the test point."""
+    return LON + east_m * _M_LON, LAT + north_m * _M_LAT
+
+
+def square(half: float, east: float = 0, north: float = 0) -> tuple:
+    """A square ring around a point that many metres from the test point."""
+    return tuple(
+        at(east + x * half, north + y * half) for x, y in ((-1, -1), (1, -1), (1, 1), (-1, 1))
+    )
 
 
 @pytest.fixture(autouse=True)
 def auto_enable_custom_integrations(enable_custom_integrations):
     """Let Home Assistant load the integration from custom_components/."""
     return
+
+
+@pytest.fixture(autouse=True)
+def snapshots():
+    """What each provider returns on its next fetch; tests never touch the network."""
+    data: dict[str, list] = {"sofiyska_voda": [], "overgas": []}
+    patches = [
+        patch(
+            f"custom_components.bg_outages.providers.{key}.async_fetch",
+            new=AsyncMock(side_effect=lambda *_, key=key: list(data[key])),
+        )
+        for key in data
+    ]
+    for p in patches:
+        p.start()
+    yield data
+    for p in patches:
+        p.stop()
+
+
+async def setup_entry(hass: HomeAssistant, east: float = 0) -> MockConfigEntry:
+    """An entry with one fixed location that many metres east of the test point."""
+    lon, lat = at(east, 0)
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        subentries_data=[
+            {
+                "subentry_type": "location",
+                "title": "Test",
+                "unique_id": None,
+                "data": {
+                    "track_home": False,
+                    "latitude": lat,
+                    "longitude": lon,
+                    "radius_high": 50,
+                    "radius_low": 500,
+                },
+            }
+        ],
+    )
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    return entry
+
+
+async def refresh(hass: HomeAssistant, entry: MockConfigEntry) -> None:
+    """Poll every provider again."""
+    for coordinator in entry.runtime_data.coordinators.values():
+        await coordinator.async_refresh()
+    await hass.async_block_till_done()
+
+
+def state(hass: HomeAssistant, entry: MockConfigEntry, platform: str, key: str):
+    """State of the entity with that key on the first subentry."""
+    subentry_id = next(iter(entry.subentries))
+    entity_id = er.async_get(hass).async_get_entity_id(platform, DOMAIN, f"{subentry_id}_{key}")
+    assert entity_id, key
+    return hass.states.get(entity_id)
 
 
 if sys.platform == "win32":

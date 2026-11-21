@@ -1,25 +1,12 @@
 """Distance and tier matching; pure Python, no Home Assistant needed."""
 
 from datetime import UTC, datetime, timedelta
-import math
 
 from custom_components.bg_outages.matching import Location, distance, match
 from custom_components.bg_outages.models import Outage
 
-# A made-up point; never the real home.
-LAT, LON = 42.7, 23.3
-M_LAT = 1 / 111_320
-M_LON = M_LAT / math.cos(math.radians(LAT))
+from .conftest import LAT, LON, at, square
 
-
-def at(east_m: float, north_m: float) -> tuple[float, float]:
-    return LON + east_m * M_LON, LAT + north_m * M_LAT
-
-
-def square(half: float, east: float = 0, north: float = 0) -> tuple:
-    return tuple(
-        at(east + x * half, north + y * half) for x, y in ((-1, -1), (1, -1), (1, 1), (-1, 1))
-    )
 
 
 def outage(**kwargs) -> Outage:

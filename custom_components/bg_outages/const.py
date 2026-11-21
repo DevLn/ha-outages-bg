@@ -27,3 +27,21 @@ REASON_NEAR_POINT = "near_point"
 
 # Sent with every provider request so operators can tell who is calling.
 USER_AGENT = "Mozilla/5.0 (Home Assistant bg_outages)"
+
+# Calendar event summaries; entity names come from the translation files.
+LABELS = {
+    "bg": {
+        SERVICE_WATER: "Вода",
+        SERVICE_GAS: "Газ",
+        KIND_OUTAGE: "авария",
+        KIND_PLANNED: "планирано спиране",
+        TIER_LOW: "наблизо",
+    },
+    "en": {
+        SERVICE_WATER: "Water",
+        SERVICE_GAS: "Gas",
+        KIND_OUTAGE: "outage",
+        KIND_PLANNED: "planned work",
+        TIER_LOW: "nearby",
+    },
+}

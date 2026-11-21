@@ -41,5 +41,54 @@
         "reconfigure_successful": "Location updated."
       }
     }
+  },
+  "entity": {
+    "binary_sensor": {
+      "water_outage": {
+        "name": "Water outage"
+      },
+      "water_outage_nearby": {
+        "name": "Water outage nearby"
+      },
+      "gas_outage": {
+        "name": "Gas outage"
+      },
+      "gas_outage_nearby": {
+        "name": "Gas outage nearby"
+      }
+    },
+    "sensor": {
+      "water_next_start": {
+        "name": "Next water outage start"
+      },
+      "water_next_end": {
+        "name": "Next water outage end"
+      },
+      "gas_next_start": {
+        "name": "Next gas outage start"
+      },
+      "gas_next_end": {
+        "name": "Next gas outage end"
+      }
+    },
+    "calendar": {
+      "outages": {
+        "name": "Outages"
+      }
+    },
+    "event": {
+      "outage_change": {
+        "name": "Outage change",
+        "state_attributes": {
+          "event_type": {
+            "state": {
+              "new": "New",
+              "updated": "Updated",
+              "cancelled": "Cancelled"
+            }
+          }
+        }
+      }
+    }
   }
 }
