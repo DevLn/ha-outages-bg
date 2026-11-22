@@ -74,3 +74,8 @@ async def test_notifications_by_priority(hass: HomeAssistant, snapshots) -> None
     assert calls[1].data["title"] == "Газ: планирано спиране наблизо"
     assert calls[1].data["data"] == {"tag": "g1"}
     assert calls[1].data["message"].startswith("от ")
+
+    # A removed entity (a deleted subentry) is not an outage change.
+    hass.states.async_remove(event_entity)
+    await hass.async_block_till_done()
+    assert len(calls) == 2

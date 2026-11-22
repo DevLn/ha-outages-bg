@@ -59,11 +59,12 @@ variables:
     {%- if outage.end %} до {{ as_timestamp(outage.end) | timestamp_custom(f) }}{% endif %}
 
 conditions:
-  # A state restored at startup is not a new event.
+  # A state restored at startup is not a new event, and a removed entity (a deleted
+  # subentry) has no state to report.
   - condition: template
     value_template: >-
       {{ trigger.from_state is not none and trigger.from_state.state != 'unavailable'
-         and (high or include_low) }}
+         and trigger.to_state is not none and (high or include_low) }}
 
 actions:
   - action: !input notify_action
