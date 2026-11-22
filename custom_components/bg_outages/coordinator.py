@@ -126,7 +126,10 @@ class ProviderCoordinator(DataUpdateCoordinator[list[Outage]]):
                 pause = REFUSAL_PAUSE.total_seconds()
             else:
                 pause = None
-            raise UpdateFailed(f"{self.provider.NAME}: {err!r}", retry_after=pause) from err
+            # The status only: the error's repr carries the request and response
+            # headers, cookies included, and A1's address ids in the URL.
+            message = f"{self.provider.NAME}: HTTP {err.status}"
+            raise UpdateFailed(message, retry_after=pause) from err
         except ParseError as err:
             # A changed format must be visible, not read as "no outages".
             ir.async_create_issue(

@@ -127,6 +127,10 @@ async def test_refused_request_is_not_repeated_for_an_hour(
     await refresh(hass, entry)
     assert coordinator.last_exception.retry_after == 3600
     # A server that is broken, not refusing, is asked again on the usual schedule.
-    fetch.side_effect = ClientResponseError(Mock(), (), status=502)
+    fetch.side_effect = ClientResponseError(
+        Mock(), (), status=502, headers={"Set-Cookie": "session=secret"}
+    )
     await refresh(hass, entry)
     assert coordinator.last_exception.retry_after is None
+    # The log line carries the status, not the request or the response headers.
+    assert str(coordinator.last_exception) == "Софийска вода: HTTP 502"
