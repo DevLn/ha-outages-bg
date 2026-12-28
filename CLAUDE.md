@@ -45,7 +45,7 @@ A Home Assistant custom integration, domain `bg_outages` (working name), that al
 - **Resilience:** the last good snapshot is kept in `Store` and stands in for up to 12 hours. A parser that does not recognise a response raises `ParseError`, which becomes a Repairs issue; it never returns an empty list.
 - **Notifications** come from the blueprint in `blueprints/`, triggered by the event entities.
 
-The live checks, the GitHub release and the licence are not done; see PLAN.md. CI is written but has never run.
+The live checks, the GitHub release and the licence are not done; see PLAN.md. The repository is public at `DevLn/ha-outages-bg`; the HACS check in CI fails until there is a licence.
 
 ## Provider gotchas
 
