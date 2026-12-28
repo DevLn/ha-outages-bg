@@ -36,3 +36,41 @@ jobs:
           cache-dependency-path: requirements_test.txt
       - run: pip install -r requirements_test.txt
       - run: pytest
+
+  # Every push to master that passes the checks becomes a release YYYY.M.D.<HHMM>, Sofia
+  # time without leading zeros. The version is written only into the tagged commit, which
+  # is not on master, so the manifest on master stays at 0.0.0.
+  release:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/master'
+    needs: [hassfest, hacs, tests]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    concurrency: release
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          TZ: Europe/Sofia
+        run: |
+          set -euo pipefail
+          # A newer push releases this commit too; never publish older code as the latest.
+          if [ "$(git ls-remote origin refs/heads/master | cut -f1)" != "$GITHUB_SHA" ]; then
+            echo "::notice::Superseded by a newer push"
+            exit 0
+          fi
+          now=$(date '+%Y.%-m.%-d %H%M')
+          version="${now% *}.$((10#${now#* }))"
+          manifest=custom_components/bg_outages/manifest.json
+          sed -i "s/\"version\": \"[^\"]*\"/\"version\": \"$version\"/" "$manifest"
+          test "$(jq -r .version "$manifest")" = "$version"
+          previous=$(gh release view --json tagName -q .tagName)
+          git log --reverse --format='- %s' "$previous..$GITHUB_SHA" > "$RUNNER_TEMP/notes.md"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -qm "Release $version" "$manifest"
+          git tag "$version"
+          git push origin "refs/tags/$version"
+          gh release create "$version" --verify-tag --latest --title "$version" --notes-file "$RUNNER_TEMP/notes.md"
