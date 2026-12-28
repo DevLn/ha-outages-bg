@@ -109,3 +109,7 @@ python -m venv .venv                              # Python 3.14
 - Парсерите за ЕРМ Запад, включително четенето на PDF графиците само със стандартната библиотека, са пренесени от [wildsystems/ws-bg-power-outages](https://github.com/wildsystems/ws-bg-power-outages) (MIT). Лицензната бележка е в [erm_zapad_LICENSE.txt](custom_components/bg_outages/providers/erm_zapad_LICENSE.txt).
 - Рецептите за заявките към ЕРМ Запад и Софийска вода стъпват на [oboapp](https://github.com/oboapp/oboapp) (Unlicense).
 - Границите на районите и кварталите са от отворените данни на [Софияплан](https://sofiaplan.bg/).
+
+## Лиценз
+
+[MIT](LICENSE).

@@ -45,7 +45,7 @@ A Home Assistant custom integration, domain `bg_outages` (working name), that al
 - **Resilience:** the last good snapshot is kept in `Store` and stands in for up to 12 hours. A parser that does not recognise a response raises `ParseError`, which becomes a Repairs issue; it never returns an empty list.
 - **Notifications** come from the blueprint in `blueprints/`, triggered by the event entities.
 
-The live checks, the GitHub release and the licence are not done; see PLAN.md. The repository is public at `DevLn/ha-outages-bg`; the HACS check in CI fails until there is a licence.
+The live checks are not done; see PLAN.md. The repository is public at `DevLn/ha-outages-bg`. A release is a tag equal to `version` in `manifest.json`.
 
 ## Provider gotchas
 
@@ -94,4 +94,4 @@ Other gotchas:
 
 - Record the first real outage near home for each service as a test sample. Until then these paths are untested against live data: a positive `viewitn_plan` answer, Overgas parcel points and subscriber numbers, A1 at building level.
 - The ERM Zapad parsers and the PDF text extractor are ported from wildsystems (MIT); keep the notice in `providers/erm_zapad_LICENSE.txt` and in the module docstrings. Recipes from oboapp are Unlicense.
-- The repository itself has no LICENSE file yet; the owner has to choose one before publishing.
+- The repository itself is MIT (`LICENSE`).

@@ -1,3 +1,4 @@
 pytest-homeassistant-custom-component==0.13.375
-# The version Home Assistant 2026.10.4 pins; newer ones break the test harness.
+# Not used here: the test harness patches it for every integration, and breaks with a
+# newer version than the one Home Assistant 2026.10.4 pins.
 habluetooth==7.1.2
