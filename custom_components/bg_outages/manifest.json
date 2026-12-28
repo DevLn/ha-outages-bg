@@ -1,12 +1,12 @@
 {
   "domain": "bg_outages",
   "name": "BG Outages",
-  "codeowners": [],
+  "codeowners": ["@DevLn"],
   "config_flow": true,
-  "documentation": "https://github.com/OWNER/ha-outages",
+  "documentation": "https://github.com/DevLn/ha-outages-bg",
   "integration_type": "service",
   "iot_class": "cloud_polling",
-  "issue_tracker": "https://github.com/OWNER/ha-outages/issues",
+  "issue_tracker": "https://github.com/DevLn/ha-outages-bg/issues",
   "requirements": [],
   "single_config_entry": true,
   "version": "0.1.0"

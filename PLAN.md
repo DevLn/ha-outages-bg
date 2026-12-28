@@ -86,7 +86,8 @@
 ### При публикуване
 
 - [x] `hacs.json` и папка `brand/`.
-- [ ] Издания в GitHub. Чака качването на хранилището: тогава се попълват и `codeowners`, `documentation` и `issue_tracker` в `manifest.json` (сега сочат към `OWNER/ha-outages`).
+- [x] Адресите и `codeowners` в `manifest.json` сочат към `DevLn/ha-outages-bg`.
+- [ ] Издания в GitHub.
 - [ ] Лиценз на хранилището. Изборът е на собственика.
 - [x] CI с `hassfest` и `hacs/action`. Написан, но още не е пускан, защото хранилището не е в GitHub.
 - [x] README с бележка, че интеграцията е неофициална и ползва недокументирани крайни точки.
