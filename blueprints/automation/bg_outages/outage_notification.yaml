@@ -17,12 +17,33 @@ blueprint:
           filter:
             - integration: bg_outages
               domain: event
-    notify_action:
-      name: Действие за известяване
-      description: Например notify.mobile_app_telefon.
-      default: notify.notify
+    recipients:
+      name: Получатели
+      description: >-
+        Телефони, Telegram, имейл и всичко друго, което има обект за известия (notify).
+        Телефоните с приложението Home Assistant получават високото ниво като спешно
+        известие, останалите получават само текста.
+      default: []
       selector:
-        text: {}
+        entity:
+          multiple: true
+          filter:
+            - domain: notify
+    extra_actions:
+      name: Други действия
+      description: >-
+        Всичко, което не е в списъка с получатели: говорител, лампа, скрипт. Готовият текст е в
+        `{{ title }}` и `{{ message }}`, а `{{ high }}` е вярно, когато спирането ви засяга.
+        По подразбиране известието се показва и в самия Home Assistant; изтрийте
+        действието, ако не ви трябва.
+      default:
+        - action: persistent_notification.create
+          data:
+            title: "{{ title }}"
+            message: "{{ message }}"
+            notification_id: "{{ outage.notice_id }}"
+      selector:
+        action: {}
     include_low:
       name: Известявай и за спирания в съседство
       description: Ниското ниво се праща като обикновено известие.
@@ -42,6 +63,7 @@ triggers:
 
 variables:
   include_low: !input include_low
+  recipients: !input recipients
   outage: "{{ trigger.to_state.attributes }}"
   high: "{{ outage.priority == 'high' }}"
   service: >-
@@ -66,6 +88,9 @@ variables:
         'inside_area': 'в зоната на спирането'}.get(outage.match_reason) %}
     {%- set match = match or ('на ' ~ outage.distance_m ~ ' m' if outage.distance_m is not none) %}
     {{- [name, match] | select | join(', ') }}
+  title: "{{ service }}: {{ what }}{{ '' if high else ' наблизо' }}"
+  message: >-
+    {{ [period | trim, outage.description, outage.area, source | trim] | select | join('\n') }}
 
 conditions:
   # A state restored at startup is not a new event, and a removed entity (a deleted
@@ -76,13 +101,36 @@ conditions:
          and trigger.to_state is not none and (high or include_low) }}
 
 actions:
-  - action: !input notify_action
-    data:
-      title: "{{ service }}: {{ what }}{{ '' if high else ' наблизо' }}"
-      message: >-
-        {{ [period | trim, outage.description, outage.area, source | trim] | select | join('\n') }}
-      # Urgent on both platforms for the high tier; plain for the low tier.
-      data: >-
-        {{ {'ttl': 0, 'priority': 'high', 'push': {'interruption-level': 'time-sensitive'},
-            'tag': outage.notice_id}
-           if high else {'tag': outage.notice_id} }}
+  # In parallel, so that a recipient that fails does not stop the other actions.
+  - parallel:
+      - repeat:
+          for_each: "{{ recipients }}"
+          sequence:
+            - if: "{{ repeat.item in integration_entities('mobile_app') }}"
+              then:
+                # notify.send_message cannot carry the urgency, the app's own action can. It
+                # is named after the device's own name, not the one given in HA.
+                - action: "notify.mobile_app_{{ device_attr(repeat.item, 'name') | slugify }}"
+                  continue_on_error: true
+                  data:
+                    title: "{{ title }}"
+                    message: "{{ message }}"
+                    # Urgent on both platforms for the high tier; plain for the low tier.
+                    data: >-
+                      {{ {'ttl': 0, 'priority': 'high',
+                          'push': {'interruption-level': 'time-sensitive'},
+                          'tag': outage.notice_id}
+                         if high else {'tag': outage.notice_id} }}
+              else:
+                - action: notify.send_message
+                  continue_on_error: true
+                  target:
+                    entity_id: "{{ repeat.item }}"
+                  data:
+                    title: "{{ title }}"
+                    # Without NotifyEntityFeature.TITLE (1) the title is dropped, and only
+                    # the title names the service.
+                    message: >-
+                      {{ '' if state_attr(repeat.item, 'supported_features') | int(0) | bitwise_and(1)
+                         else title ~ '\n' }}{{ message }}
+      - sequence: !input extra_actions
