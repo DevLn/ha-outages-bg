@@ -173,12 +173,14 @@ async def test_entities_per_address_precision(
         "internet_outage_nearby",
         "internet_next_start",
         "internet_next_end",
+        "internet_description",
         "outages",
         "outage_change",
     }
     # A district can only ever say "nearby".
     assert keys(hass, entry, district_only) == {
         "internet_outage_nearby",
+        "internet_description",
         "outages",
         "outage_change",
     }

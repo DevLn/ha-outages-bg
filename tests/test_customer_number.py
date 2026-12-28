@@ -117,6 +117,7 @@ async def test_customer_number_entities(hass: HomeAssistant, snapshots) -> None:
         "power_outage",
         "power_next_start",
         "power_next_end",
+        "power_description",
         "outages",
         "outage_change",
     }

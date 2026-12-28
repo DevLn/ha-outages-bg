@@ -52,6 +52,36 @@ async def test_planned_outage_ahead(hass: HomeAssistant, snapshots) -> None:
     assert state(hass, entry, "calendar", "outages").state == "off"
 
 
+async def test_description_sensor(hass: HomeAssistant, snapshots) -> None:
+    now = dt_util.utcnow().replace(microsecond=0)
+    nearby = water(now - HOUR, now + HOUR, points=(at(200, 0),))
+    snapshots["sofiyska_voda"] = [nearby]
+    # No text from the provider.
+    snapshots["overgas"] = [
+        Outage("overgas", "gas", "planned", "g1", now + HOUR, None, points=(at(0, 20),))
+    ]
+    entry = await setup_entry(hass)
+    text = state(hass, entry, "sensor", "water_description")
+    assert text.state == "Авария | ул. Тест"
+    assert text.attributes["priority"] == "low"
+    assert state(hass, entry, "sensor", "gas_description").state == "planned work"
+    assert state(hass, entry, "sensor", "power_description").state == "unknown"
+
+    # A planned one that affects us goes before a running one nearby.
+    streets = "ул. Дълга, " * 40
+    snapshots["sofiyska_voda"] = [
+        nearby,
+        Outage(
+            "sofiyska_voda", "water", "planned", "w2", now + HOUR, None, "Ремонт", streets,
+            points=(at(0, 0),),
+        ),
+    ]
+    await refresh(hass, entry)
+    text = state(hass, entry, "sensor", "water_description")
+    assert text.state.startswith("Ремонт | ул. Дълга") and len(text.state) == 255
+    assert text.attributes["area"] == streets
+
+
 async def test_new_updated_cancelled_events(hass: HomeAssistant, snapshots) -> None:
     now = dt_util.utcnow().replace(microsecond=0)
     entry = await setup_entry(hass)
@@ -86,6 +116,6 @@ async def test_failed_first_fetch_leaves_service_unavailable(
 
 async def test_unload(hass: HomeAssistant, snapshots) -> None:
     entry = await setup_entry(hass)
-    # Three services with four entities each, traffic nearby, the calendar and the event.
-    assert len(hass.states.async_all()) == 15
+    # Three services with five entities each, two for traffic, the calendar and the event.
+    assert len(hass.states.async_all()) == 19
     assert await hass.config_entries.async_unload(entry.entry_id)

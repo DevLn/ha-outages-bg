@@ -57,6 +57,15 @@ variables:
     {% set f = '%d.%m. %H:%M' %}
     {%- if outage.start %}от {{ as_timestamp(outage.start) | timestamp_custom(f) }}{% endif %}
     {%- if outage.end %} до {{ as_timestamp(outage.end) | timestamp_custom(f) }}{% endif %}
+  source: >-
+    {% set name = {'erm_zapad': 'ЕРМ Запад', 'sofiyska_voda': 'Софийска вода',
+        'overgas': 'Овергаз Мрежи', 'a1': 'A1',
+        'sofia_bg': 'Столична община'}.get(outage.provider, outage.provider) %}
+    {%- set match = {'customer_number': 'по клиентски номер', 'address': 'за точния адрес',
+        'district': 'за квартала', 'area_name': 'по име на района',
+        'inside_area': 'в зоната на спирането'}.get(outage.match_reason) %}
+    {%- set match = match or ('на ' ~ outage.distance_m ~ ' m' if outage.distance_m is not none) %}
+    {{- [name, match] | select | join(', ') }}
 
 conditions:
   # A state restored at startup is not a new event, and a removed entity (a deleted
@@ -71,7 +80,7 @@ actions:
     data:
       title: "{{ service }}: {{ what }}{{ '' if high else ' наблизо' }}"
       message: >-
-        {{ [period | trim, outage.area, outage.description] | select | join('\n') }}
+        {{ [period | trim, outage.description, outage.area, source | trim] | select | join('\n') }}
       # Urgent on both platforms for the high tier; plain for the low tier.
       data: >-
         {{ {'ttl': 0, 'priority': 'high', 'push': {'interruption-level': 'time-sensitive'},

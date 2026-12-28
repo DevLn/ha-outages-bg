@@ -73,7 +73,7 @@ async def test_traffic_has_only_a_nearby_sensor(hass: HomeAssistant, snapshots) 
         for e in er.async_entries_for_config_entry(er.async_get(hass), entry.entry_id)
         if "traffic" in e.unique_id
     ]
-    assert traffic == ["traffic_outage_nearby"]
+    assert sorted(traffic) == ["traffic_description", "traffic_outage_nearby"]
 
     snapshots["sofia_bg"] = [
         Outage(

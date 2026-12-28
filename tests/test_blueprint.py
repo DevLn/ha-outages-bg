@@ -58,8 +58,12 @@ async def test_notifications_by_priority(hass: HomeAssistant, snapshots) -> None
     await refresh(hass, entry)
     assert len(calls) == 1
     assert calls[0].data["title"] == "Вода: авария"
-    assert "ул. Тест" in calls[0].data["message"]
-    assert "Ремонт на уличен водопровод" in calls[0].data["message"]
+    # The reason comes before the street list, which can be long.
+    assert calls[0].data["message"].split("\n")[1:] == [
+        "Ремонт на уличен водопровод",
+        "ул. Тест",
+        "Софийска вода, в зоната на спирането",
+    ]
     assert calls[0].data["data"]["priority"] == "high"
     assert calls[0].data["data"]["push"] == {"interruption-level": "time-sensitive"}
 
@@ -73,7 +77,10 @@ async def test_notifications_by_priority(hass: HomeAssistant, snapshots) -> None
     assert len(calls) == 2
     assert calls[1].data["title"] == "Газ: планирано спиране наблизо"
     assert calls[1].data["data"] == {"tag": "g1"}
-    assert calls[1].data["message"].startswith("от ")
+    # No text from the provider: the period and the source are still there.
+    period, source = calls[1].data["message"].split("\n")
+    assert period.startswith("от ")
+    assert source == "Овергаз Мрежи, на 300 m"
 
     # A removed entity (a deleted subentry) is not an outage change.
     hass.states.async_remove(event_entity)

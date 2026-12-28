@@ -161,6 +161,21 @@
       }
     },
     "sensor": {
+      "power_description": {
+        "name": "Power outage description"
+      },
+      "water_description": {
+        "name": "Water outage description"
+      },
+      "gas_description": {
+        "name": "Gas outage description"
+      },
+      "internet_description": {
+        "name": "Internet outage description"
+      },
+      "traffic_description": {
+        "name": "Traffic change description"
+      },
       "power_next_start": {
         "name": "Next power outage start"
       },

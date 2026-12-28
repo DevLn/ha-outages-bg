@@ -161,6 +161,21 @@
       }
     },
     "sensor": {
+      "power_description": {
+        "name": "Описание на спирането на тока"
+      },
+      "water_description": {
+        "name": "Описание на спирането на водата"
+      },
+      "gas_description": {
+        "name": "Описание на спирането на газа"
+      },
+      "internet_description": {
+        "name": "Описание на спирането на интернета"
+      },
+      "traffic_description": {
+        "name": "Описание на ремонта или промяната в движението"
+      },
       "power_next_start": {
         "name": "Начало на следващото спиране на тока"
       },
