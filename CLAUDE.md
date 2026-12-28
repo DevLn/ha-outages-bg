@@ -23,7 +23,7 @@ Home Assistant is POSIX-only. To run the tests on Windows, drop stub `fcntl.py` 
 
 - [PLAN.md](PLAN.md): decisions, requirements, phases with checkboxes and open questions. This is the source of truth. Tick boxes and close questions as work lands.
 - [reports/HA интеграция за комунални спирания.md](reports/HA%20интеграция%20за%20комунални%20спирания.md): endpoints, evidence, time-format table, risks, 2026 HA platform notes.
-- `research_notes/.../*.md`: raw per-source notes (ERM Zapad, Sofiyska voda, Overgaz/other sources, existing projects, HA architecture). Read the relevant one before implementing a provider.
+- `research_notes/.../*.md` (git-ignored, on the owner's machine only, because they name the home surroundings): raw per-source notes (ERM Zapad, Sofiyska voda, Overgaz/other sources, existing projects, HA architecture). Read the relevant one before implementing a provider.
 - `samples/<provider>/`: live responses recorded on 2026-11-21, used as test fixtures. The ERM Zapad `draw` files start with a UTF-8 BOM, as the live API does. Samples are trimmed of anything personal or secret (staff logins, editor names, a session id, a map key); keep it that way when re-recording.
 
 Project docs are written in Bulgarian. Keep them that way.
